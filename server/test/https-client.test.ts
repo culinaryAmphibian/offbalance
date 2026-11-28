@@ -73,7 +73,8 @@ describe('real HTTPS server and provider client', { skip: !mongodbUri && 'set MO
     base = `https://localhost:${port}`;
     environment = { ...process.env, MONGODB_URI: uri.toString(), CHAIN: 'off', PORT: String(port),
       TLS_KEY_FILE: certificates.key, TLS_CERT_FILE: certificates.cert,
-      DEPLOYMENT_FILE: deployment, REGISTRY_NAMESPACE: '', NODE_EXTRA_CA_CERTS: ca };
+      DEPLOYMENT_FILE: deployment, REGISTRY_NAMESPACE: '', NODE_EXTRA_CA_CERTS: ca,
+      RESULT_STORAGE: 'local', RESULT_LOCAL_DIR: path.join(directory, 'results') };
     delete environment.NODE_TEST_CONTEXT;
     delete environment.NODE_TLS_REJECT_UNAUTHORIZED;
     await run(process.execPath, ['seed.ts', '--fixtures']);

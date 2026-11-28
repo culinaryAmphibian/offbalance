@@ -1,9 +1,11 @@
 # Local result delivery and Cloudflare R2
 
-The API defaults to private local files under `server/.local/results`. No R2
-request is made unless `RESULT_STORAGE=r2` and `R2_ENABLED=true` are configured.
-The HTTPS server binds to `127.0.0.1` by default. Publishing this source does not
-deploy the server or provide access to its private environment files.
+The API defaults to Cloudflare R2. Supply the private bucket settings and
+credentials on the server through `server/.env.r2.local` or its environment.
+Once those are available, the server starts without a storage flag. Startup
+fails with a configuration error if the default R2 backend lacks credentials.
+Select `RESULT_STORAGE=local` to store files under `server/.local/results` or
+`RESULT_STORAGE=off` to disable result storage.
 
 ## Run locally
 
@@ -14,8 +16,9 @@ npm ci
 npm run storage:check
 ```
 
-The check writes a tiny synthetic object, reads it back and deletes it. With
-the default configuration this is entirely local. To start the full app, follow
+The check writes a tiny synthetic object to the configured backend, reads it
+back and deletes it. For an offline check, run
+`RESULT_STORAGE=local npm run storage:check`. To start the full app, follow
 the existing README's MongoDB, local certificate and frontend instructions.
 `CHAIN=off` permits testing authenticated delivery without claiming blockchain
 consensus, payment or a verified on-chain receipt.
@@ -39,9 +42,10 @@ server. The server image excludes private `.env*` files. The container listens o
 all its interfaces so the frontend and remote providers can reach the published
 HTTPS port. Named `results` and `result-usage` volumes retain local artifacts and
 R2 usage reservations when the server container is recreated. Do not remove the
-usage volume to reset a cost limit.
+usage volume to reset a cost limit. For offline host development, run
+`RESULT_STORAGE=local docker compose --profile host up --build`.
 
-## Activate R2 when ready
+## Configure server credentials
 
 1. Sign into the Cloudflare dashboard. Open **Storage & databases > R2 Object
    Storage**. The account owner must complete subscription/terms acceptance.
@@ -65,13 +69,14 @@ The configurator hides both credentials while typing and writes only
 `server/.env.r2.local`, which Git ignores, with permissions `0600`. Do not paste
 secrets into chat, command arguments, tracked examples, screenshots, `dev.env`,
 provider manifests, or any `VITE_*` variable. No SDK error details or secret
-values are printed by the storage adapter/check. `npm start` reads `.env` then
-`.env.r2.local`; restart the server after configuring it.
+values are printed by the storage adapter or check. `npm start` reads `.env`
+then `.env.r2.local`. An existing R2 credential file still works. To let the
+default apply, remove any old `RESULT_STORAGE=local` assignment from the server
+environment or `.env`. Restart the server after updating its configuration.
 
-To return to local storage, move the ignored `.env.r2.local` file to a private
-location outside the repository and restart. Existing R2 objects remain in R2;
-the local backend cannot serve them. Change storage backends only before jobs
-are running, or migrate the corresponding objects explicitly.
+To return to local storage, start with `RESULT_STORAGE=local` in the process
+environment. Plan a backend change before running jobs, or migrate the
+corresponding objects first so the new backend can serve existing results.
 
 ## Free allowance and local limits
 

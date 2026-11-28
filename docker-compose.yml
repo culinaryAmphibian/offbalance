@@ -93,6 +93,7 @@ services:
       CHAIN: "on"
       PORT: "5000"
       HOST: "0.0.0.0"
+      RESULT_STORAGE: ${RESULT_STORAGE:-r2}
       R2_USAGE_FILE: /app/server/.local/result-usage/r2-usage.json
       MONGODB_URI: mongodb://mongo:27017/offbalance
       RPC_URL: http://blockchain:8545

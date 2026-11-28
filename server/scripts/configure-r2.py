@@ -28,7 +28,7 @@ def main():
     secret = getpass.getpass("S3 Secret Access Key (hidden): ").strip()
     if not key or not secret or not all(re.fullmatch(r"[A-Za-z0-9/+_=.-]+", x) for x in (key, secret)):
         raise ValueError("Credentials are empty or contain invalid characters.")
-    content = (f"RESULT_STORAGE=r2\nR2_ENABLED=true\nR2_ACCOUNT_ID={account.lower()}\n"
+    content = (f"R2_ACCOUNT_ID={account.lower()}\n"
                f"R2_BUCKET={bucket}\nR2_ACCESS_KEY_ID={key}\nR2_SECRET_ACCESS_KEY={secret}\n")
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as file:

@@ -147,7 +147,9 @@ export class R2ResultStore implements ResultStore {
 	private readonly budget: R2Budget;
 	constructor(options: R2Options, client?: Pick<S3Client, "send">, budget?: R2Budget) {
 		if (!/^[a-f0-9]{32}$/.test(options.accountId) || !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(options.bucket) ||
-			!options.accessKeyId || !options.secretAccessKey) throw new StorageError("R2 server configuration is incomplete or invalid.");
+			!options.accessKeyId || !options.secretAccessKey) {
+			throw new StorageError("R2 server configuration is incomplete or invalid. Supply bucket credentials or select RESULT_STORAGE=local or off.");
+		}
 		this.bucket = options.bucket;
 		this.budget = budget ?? new R2Budget(options.usageFile);
 		this.client = client ?? new S3Client({
@@ -193,11 +195,13 @@ export class R2ResultStore implements ResultStore {
 }
 
 export function createResultStore(env: NodeJS.ProcessEnv = process.env): ResultStore | null {
-	switch (env.RESULT_STORAGE ?? "local") {
+	switch (env.RESULT_STORAGE ?? "r2") {
 		case "off": return null;
 		case "local": return new LocalResultStore(env.RESULT_LOCAL_DIR);
 		case "r2": {
-			if (env.R2_ENABLED !== "true") throw new StorageError("R2 access is disabled; set R2_ENABLED=true after account setup.");
+			if (env.R2_ENABLED !== undefined && env.R2_ENABLED !== "true") {
+				throw new StorageError("R2 access is disabled by R2_ENABLED. Remove the setting or select RESULT_STORAGE=local or off.");
+			}
 			return new R2ResultStore({ accountId: env.R2_ACCOUNT_ID ?? "", bucket: env.R2_BUCKET ?? "",
 				accessKeyId: env.R2_ACCESS_KEY_ID ?? "", secretAccessKey: env.R2_SECRET_ACCESS_KEY ?? "",
 				usageFile: env.R2_USAGE_FILE });

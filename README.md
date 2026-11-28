@@ -43,7 +43,7 @@ submitted and matched, the server drives it through every phase to payout by its
 
 ## Quick start
 
-The simplest path is `python3 startup.py --shell`, which starts the chain, the real server, the frontend and a client. To drive the contract by hand instead, playing the buyer yourself:
+The simplest path is `python3 startup.py --shell`, which starts the chain, the real server, the frontend and a client. Set up [server R2 credentials](server/R2_SETUP.md) first, or prefix the launcher with `RESULT_STORAGE=local` for offline result storage. To drive the contract by hand instead, playing the buyer yourself:
 
 ```bash
 # 1. Fresh chain + deploy (restart it after any contract change)
@@ -69,6 +69,8 @@ One machine is the **host** (server, chain, MongoDB, a UI); any number of others
 ```bash
 cp .env.example .env    # then set HOST_ADDRESS to the host's LAN IP (`hostname -I` on the host)
 ```
+
+Set up [R2 credentials](server/R2_SETUP.md#configure-server-credentials) on the host, or set `RESULT_STORAGE=local` in the host environment for local disk storage.
 
 ```bash
 # on the host

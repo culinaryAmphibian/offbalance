@@ -101,6 +101,7 @@ export async function startLocalStack({ providers = 3, price = 0.001 } = {}): Pr
 			MONGODB_URI: mongodbUri.toString(), CHAIN: "on", RPC_URL: rpcUrl, DEPLOYMENT_FILE: deploymentFile,
 			SERVER_PRIVATE_KEY: env.SERVER_PRIVATE_KEY, PORT: String(apiPort), HOST: "127.0.0.1",
 			CHAIN_POLL_MS: "250", CHAIN_CONFIRMATIONS: "0",
+			RESULT_STORAGE: "local", RESULT_LOCAL_DIR: path.join(logs, "results"),
 			TLS_KEY_FILE: path.join(SERVER, ".local", "tls", "key.pem"), TLS_CERT_FILE: caFile,
 		} });
 		const apiUrl = `https://localhost:${apiPort}`;

@@ -4,7 +4,7 @@ React/Vite UI connected to the repository's HTTPS API and MongoDB. Buyers save w
 
 ## Run with the real server
 
-Use Node 22.18+ and a running MongoDB instance. First start the backend:
+Use Node 22.18+ and a running MongoDB instance. Set up [the backend’s R2 credentials](../server/R2_SETUP.md) or use `RESULT_STORAGE=local npm start` below for offline result storage. First start the backend:
 
 ```sh
 cd server

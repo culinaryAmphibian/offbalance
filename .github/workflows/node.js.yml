@@ -159,6 +159,8 @@ jobs:
         run: npm --prefix server run test:system
 
   compose-smoke:
+    env:
+      RESULT_STORAGE: local
     # `docker compose --profile host` plus one provider container, one job end to end
     # (server/test/system/compose-smoke.ts).
     runs-on: ubuntu-22.04

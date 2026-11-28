@@ -41,12 +41,21 @@ test("local storage rejects traversal, oversized objects, and symlink downloads"
 	await assert.rejects(store.get("result"), StorageError);
 });
 
-test("storage factory defaults to local and never enables R2 implicitly", () => {
-	assert.ok(createResultStore({}) instanceof LocalResultStore);
+test("storage factory defaults to R2 with bucket credentials and requires a valid configuration", () => {
+	const credentials = {
+		R2_ACCOUNT_ID: options.accountId,
+		R2_BUCKET: options.bucket,
+		R2_ACCESS_KEY_ID: options.accessKeyId,
+		R2_SECRET_ACCESS_KEY: options.secretAccessKey,
+	};
+	assert.ok(createResultStore(credentials) instanceof R2ResultStore);
+	assert.ok(createResultStore({ ...credentials, RESULT_STORAGE: "r2", R2_ENABLED: "true" }) instanceof R2ResultStore);
+	assert.throws(() => createResultStore({ ...credentials, R2_ENABLED: "false" }), /disabled/);
+	assert.throws(() => createResultStore({}), /configuration/);
+	assert.throws(() => createResultStore({ ...credentials, R2_ACCOUNT_ID: "https://attacker.test" }), /configuration/);
+	assert.ok(createResultStore({ RESULT_STORAGE: "local" }) instanceof LocalResultStore);
 	assert.equal(createResultStore({ RESULT_STORAGE: "off" }), null);
-	assert.throws(() => createResultStore({ ...options, RESULT_STORAGE: "r2" }), /disabled/);
 	assert.throws(() => createResultStore({ RESULT_STORAGE: "anything" }), StorageError);
-	assert.throws(() => createResultStore({ RESULT_STORAGE: "r2", R2_ENABLED: "true", R2_ACCOUNT_ID: "https://attacker.test" }), /configuration/);
 });
 
 test("R2 uses standard immutable objects and sanitizes failed SDK errors", async t => {
