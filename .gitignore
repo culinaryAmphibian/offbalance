@@ -3,6 +3,7 @@
 .env*
 !.env.example
 !.env.r2.example
+!.env.prod.example
 !.env.demo
 
 # local tooling; never commit

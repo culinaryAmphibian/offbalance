@@ -5,7 +5,7 @@
 #     -v "$PWD/dev.env:/app/dev.env:ro" \
 #     -v offbalance-deployments:/app/blockchain/deployments:ro \
 #     offbalance-server
-# Needs ../dev.env (mounted at /app/dev.env) for SEED=1, and the blockchain's
+# SEED=1 (dev only: creates PUBLIC API keys) needs ../dev.env at /app/dev.env. Needs the blockchain's
 # deployments/localhost.json unless CHAIN=off.
 FROM node:24-slim
 
@@ -28,7 +28,7 @@ ENV PORT=5000 \
     RPC_URL=http://blockchain:8545 \
     DEPLOYMENT_FILE=/app/blockchain/deployments/localhost.json \
     MONGODB_URI=mongodb://mongo:27017/offbalance \
-    SEED=1
+    SEED=0
 
 EXPOSE 5000
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

@@ -90,7 +90,7 @@ export class Chain {
 		});
 	}
 
-	// null when disabled or unreachable; database-only operation remains available.
+	// null when disabled or (unless CHAIN=on) unreachable; database-only operation remains available.
 	static async connect(): Promise<Chain | null> {
 		if (!config.chainEnabled) return null;
 		let provider: JsonRpcProvider | undefined;
@@ -116,6 +116,7 @@ export class Chain {
 			return chain;
 		} catch (error) {
 			provider?.destroy();
+			if (config.chainRequired) throw new Error(`CHAIN=on but the chain is unavailable: ${errorMessage(error)}`, { cause: error });
 			console.warn(`Chain unavailable (${errorMessage(error)}); running database-only. Set CHAIN=off to silence this.`);
 			return null;
 		}
