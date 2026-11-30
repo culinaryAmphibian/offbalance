@@ -14,7 +14,7 @@ import {
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { config } from "../config.ts";
-import { BlockchainMonitor, type MonitorEvent } from "../blockchain-manager/index.ts";
+import { BlockchainMonitor, type MonitorEvent, type ReorgDetails, type ReorgPolicy } from "../blockchain-manager/index.ts";
 import { MongoCheckpointStore, checkpointNamespace } from "../adapters/checkpoints.ts";
 
 type ContractDeployment = { address: Address; abi: Abi; chainId: number };
@@ -33,6 +33,15 @@ export function errorMessage(error: unknown): string {
 		return error.shortMessage;
 	}
 	return error instanceof Error ? error.message : String(error);
+}
+
+// Public chains sometimes replace their newest blocks. Without a policy the monitor stops until
+// someone rewinds its checkpoint by hand (this froze the Sepolia deployment for 8 hours). Rewind a
+// safe margin and replay instead: events are recorded by id and the handlers are idempotent, so
+// events that were already applied change nothing the second time.
+export const REORG_REWIND_BLOCKS = 64;
+export function reorgRewind(details: ReorgDetails, startBlock: number): ReorgPolicy {
+	return { rewindTo: Math.max(startBlock - 1, details.checkpoint.blockNumber - REORG_REWIND_BLOCKS) };
 }
 
 export class ChainWriteUnconfirmedError extends Error {
@@ -87,6 +96,11 @@ export class Chain {
 				await this.handle(chainEvent(event, abi));
 			},
 			onError: error => { console.error("Chain poll failed:", errorMessage(error)); },
+			onReorg: details => {
+				const policy = reorgRewind(details, config.chainStartBlock);
+				console.warn(`Chain reorg: block ${details.checkpoint.blockNumber} was replaced; replaying from block ${policy.rewindTo + 1}.`);
+				return policy;
+			},
 		});
 	}
 
