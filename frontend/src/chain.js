@@ -1,4 +1,5 @@
 import { decodeFunctionResult, encodeFunctionData, parseEther, toHex } from 'viem';
+import { escrowWei, formatEthDown, gasReserveWei } from './escrow.js';
 
 // submitJob(price, k, quorum, executionTime, dockerName) in OffBalance.sol.
 // The contract assigns the job id itself. The buyer escrows the price, so the call is payable.
@@ -35,8 +36,14 @@ export async function submitStoredJob(job, config, provider = globalThis.window?
   const providerCount = BigInt(job.k);
   const window = BigInt(job.window);
   const escrow = quoted ? parseEther(String(job.totalEscrow)) : cap;
-  if (quoted && (!/^0x[\da-f]{64}$/i.test(job.quoteId) || escrow !== ((cap * window + 3599n) / 3600n) * providerCount)) {
+  if (quoted && (!/^0x[\da-f]{64}$/i.test(job.quoteId) || escrow !== escrowWei(cap, window, providerCount))) {
     throw new Error('The saved escrow does not match the hourly cap and execution window.');
+  }
+  // Refuse before the wallet prompt: the escrow is the most the job can cost, so it must be in the wallet.
+  const funds = await walletFunds(provider, wallet, signal);
+  if (funds.balanceWei < escrow + funds.reserveWei) {
+    throw new Error(`This job escrows ${formatEthDown(escrow)} ETH and its submission needs about ${formatEthDown(funds.reserveWei)} ETH of gas, `
+      + `but your wallet has ${formatEthDown(funds.balanceWei)} ETH. Add funds, or cancel it and save a cheaper job.`);
   }
   // The contract lists the agreement threshold before the provider count.
   const terms = [BigInt(job.quorum), providerCount, window, job.dockerImage];
@@ -99,6 +106,25 @@ async function connectedWallet(provider, chainId, signal) {
   signal?.throwIfAborted();
   if (BigInt(actual) !== BigInt(chainId)) throw new Error(`Switch your wallet to chain ${chainId}.`);
   return wallet;
+}
+
+async function walletFunds(provider, wallet, signal) {
+  const [balance, gasPrice] = await Promise.all([
+    provider.request({ method: 'eth_getBalance', params: [wallet, 'latest'] }),
+    provider.request({ method: 'eth_gasPrice' }),
+  ]);
+  signal?.throwIfAborted();
+  return { balanceWei: BigInt(balance), reserveWei: gasReserveWei(BigInt(gasPrice)) };
+}
+
+/**
+ * The connected wallet's spendable ETH on the server's chain, and the gas to keep back for
+ * submitting a job. A job can only be saved when its maximum escrow fits in the difference.
+ */
+export async function readWalletFunds(config, provider = globalThis.window?.ethereum, { signal } = {}) {
+  const { chainId } = chainTarget(config);
+  const wallet = await connectedWallet(provider, chainId, signal);
+  return { wallet, ...await walletFunds(provider, wallet, signal) };
 }
 
 /** The connected wallet and its collectable balance in wei. */

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decodeFunctionData, parseEther } from 'viem';
-import { submitStoredJob } from '../src/chain.js';
+import { readWalletFunds, submitStoredJob } from '../src/chain.js';
+import { gasReserveWei } from '../src/escrow.js';
 
 const wallet = '0x1111111111111111111111111111111111111111';
 const contract = '0x2222222222222222222222222222222222222222';
@@ -16,7 +17,7 @@ const abi = [{ type: 'function', name: 'submitJob', stateMutability: 'payable', 
   { name: 'dockerName', type: 'string' },
 ], outputs: [{ type: 'bool' }] }];
 
-function mockWallet({ accounts = [wallet], chains = ['0x7a69'], transactionHash = hash } = {}) {
+function mockWallet({ accounts = [wallet], chains = ['0x7a69'], transactionHash = hash, balance = 10n ** 18n, gasPrice = 1n } = {}) {
   const calls = [];
   let accountReads = 0;
   let chainReads = 0;
@@ -26,6 +27,8 @@ function mockWallet({ accounts = [wallet], chains = ['0x7a69'], transactionHash 
       calls.push(request);
       if (request.method === 'eth_accounts') return [accounts[Math.min(accountReads++, accounts.length - 1)]];
       if (request.method === 'eth_chainId') return chains[Math.min(chainReads++, chains.length - 1)];
+      if (request.method === 'eth_getBalance') return `0x${balance.toString(16)}`;
+      if (request.method === 'eth_gasPrice') return `0x${gasPrice.toString(16)}`;
       if (request.method === 'eth_sendTransaction') return transactionHash;
       throw new Error(`Unexpected wallet request: ${request.method}`);
     },
@@ -61,6 +64,25 @@ test('quoted jobs round each provider up in wei and escrow the full window', asy
   assert.deepEqual(decodeFunctionData({ abi: quoted, data: transaction.data }).args, [quoteId, 123n, 2n, 3n, 1800n, image]);
   await assert.rejects(submitStoredJob({ ...saved, totalEscrow: saved.maxPrice }, config(), provider), /escrow does not match/);
   assert.equal(sent(provider).length, 1);
+});
+
+test('a wallet that cannot cover the escrow plus gas is refused before the wallet prompt', async () => {
+  const quoteId = `0x${'a1'.repeat(32)}`;
+  const saved = { ...job(), quoteId, window: 1800, totalEscrow: '0.000000000000000186' };
+  const reserve = gasReserveWei(1n);
+  const short = mockWallet({ balance: 186n + reserve - 1n });
+  await assert.rejects(submitStoredJob(saved, config(), short), /escrows .* but your wallet has/);
+  assert.equal(sent(short).length, 0);
+  const exact = mockWallet({ balance: 186n + reserve });
+  await submitStoredJob(saved, config(), exact);
+  assert.equal(sent(exact).length, 1, 'exactly the escrow plus the gas reserve is enough');
+});
+
+test('readWalletFunds reads the signed-in wallet on the server chain, with a gas reserve', async () => {
+  const provider = mockWallet({ balance: 5n * 10n ** 16n, gasPrice: 3_000_000_000n });
+  assert.deepEqual(await readWalletFunds(config(), provider), { wallet, balanceWei: 5n * 10n ** 16n, reserveWei: gasReserveWei(3_000_000_000n) });
+  await assert.rejects(readWalletFunds(config(), mockWallet({ chains: ['0x1'] })), /Switch your wallet to chain 31337/);
+  await assert.rejects(readWalletFunds({ executionMode: 'local', chain: null }, provider), /no real contract/);
 });
 
 test('wrong wallet network rejects before sending a transaction', async () => {

@@ -95,6 +95,7 @@ input[aria-invalid=true]{border-color:#cf9999}
 .price-breakdown li{display:flex;justify-content:space-between;gap:16px;border-bottom:1px solid #2c2c2c;padding:6px 0}
 .price-breakdown .muted{display:block;font-size:12px}
 .form-note{font-size:11px;margin-top:18px}
+.escrow-summary{margin:4px 0 18px;font-size:13px;line-height:1.5}.escrow-summary p{margin:2px 0}
 .detail-grid{margin:0;row-gap:28px}
 .detail-grid dt{font-size:11px;color:#a3a3a3;margin-bottom:9px}
 .detail-grid dd{margin:0;font-size:13px;line-height:1.65;overflow-wrap:anywhere}
