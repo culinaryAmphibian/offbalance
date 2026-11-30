@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { collectFunds } from '../chain';
-import { ethParts, formatEthWithUnit } from '../eth';
+import { ethParts } from '../eth';
 import { walletError } from '../wallet';
+
+function collectAmountParts(wei) {
+  const [amount, unit] = ethParts(wei, 12, { wei: true });
+  const [whole, fraction] = amount.split('.');
+  if (unit !== 'ETH' || !fraction) return [amount, unit];
+  const decimals = fraction.replace(/0+$/, '').padEnd(3, '0');
+  return [`${whole}.${decimals}`, unit];
+}
 
 // The contract keeps each provider's earnings plus returned stakes as credits;
 // "Collect funds" calls withdraw(), which sends all of them to the connected wallet.
@@ -18,6 +26,7 @@ export default function CollectFunds({ chain, onCollected }) {
 
   if (chain.config && !chain.available) return null; // demo mode: no contract
   const { balances } = chain;
+  const [availableAmount, availableUnit] = collectAmountParts(balances?.credits);
   const mismatch = balances && balances.wallet.toLowerCase() !== balances.account.toLowerCase();
   const empty = !balances || balances.credits === 0n;
 
@@ -29,7 +38,8 @@ export default function CollectFunds({ chain, onCollected }) {
     try {
       const { wei } = await collectFunds(chain.config, window.ethereum);
       if (!active.current) return;
-      setNotice(`Collected ${formatEthWithUnit(wei, 3, { wei: true })} to your wallet.`);
+      const [amount, unit] = collectAmountParts(wei);
+      setNotice(`Collected ${amount} ${unit} to your wallet.`);
       chain.refresh();
       onCollected?.();
     } catch (problem) {
@@ -45,8 +55,8 @@ export default function CollectFunds({ chain, onCollected }) {
         <div>
           <h2 id="collect-heading">Available to collect</h2>
           <p className="collect-amount">
-            {balances ? ethParts(balances.credits, 3, { wei: true })[0] : '—'}
-            <span className="unit">{balances ? ethParts(balances.credits, 3, { wei: true })[1] : 'ETH'}</span>
+            {availableAmount}
+            <span className="unit">{availableUnit}</span>
           </p>
           <p className="muted form-note">Earnings plus stakes returned from settled jobs. Sent straight to your connected wallet.</p>
         </div>

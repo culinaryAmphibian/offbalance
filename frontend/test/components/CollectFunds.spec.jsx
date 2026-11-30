@@ -17,13 +17,14 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('CollectFunds', () => {
   test('shows the collectable amount and collects it to the wallet', async () => {
-    collectFunds.mockResolvedValue({ hash: '0xabc', wei: parseEther('0.0065') });
+    const credits = parseEther('0.006002921666666667');
+    collectFunds.mockResolvedValue({ hash: '0xabc', wei: credits });
     const onCollected = vi.fn();
-    const state = chain({ wallet: WALLET, account: WALLET, credits: parseEther('0.0065'), stake: 0n });
+    const state = chain({ wallet: WALLET, account: WALLET, credits, stake: 0n });
     render(<CollectFunds chain={state} onCollected={onCollected} />);
-    expect(screen.getByText('0.007')).toBeTruthy(); // rounded to 3 decimals
+    expect(screen.getByText('0.006002921667')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Collect funds' }));
-    expect(await screen.findByText('Collected 0.007 ETH to your wallet.')).toBeTruthy();
+    expect(await screen.findByText('Collected 0.006002921667 ETH to your wallet.')).toBeTruthy();
     expect(collectFunds).toHaveBeenCalledWith(config, window.ethereum);
     expect(state.refresh).toHaveBeenCalled();
     expect(onCollected).toHaveBeenCalled();
@@ -34,7 +35,7 @@ describe('CollectFunds', () => {
     const state = chain({ wallet: WALLET, account: WALLET, credits: parseEther('0.0065'), stake: 0n });
     render(<StrictMode><CollectFunds chain={state} /></StrictMode>);
     fireEvent.click(screen.getByRole('button', { name: 'Collect funds' }));
-    expect(await screen.findByText('Collected 0.007 ETH to your wallet.')).toBeTruthy();
+    expect(await screen.findByText('Collected 0.0065 ETH to your wallet.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Collect funds' }).disabled).toBe(false);
   });
 
