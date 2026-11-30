@@ -210,6 +210,8 @@ const until = async (what, probe, timeout = 30000) => {
       await page.getByRole('button', { name: 'Collect refund' }).click();
       await expectNotice('Collected 0.030 ETH to your wallet.');
       assert.equal(await read('credits', [buyer]), 0n);
+      await until('the refund button to show it was collected', async () =>
+        await page.getByRole('button', { name: 'Refund collected' }).isDisabled({ timeout: 1000 }));
       const gained = (await rpc.getBalance({ address: buyer })) - before;
       assert.ok(gained > PRICE - parseEther('0.001') && gained <= PRICE, `the wallet gained ${formatEther(gained)} ETH (the refund less gas)`);
     });

@@ -3,6 +3,7 @@ import { dateLabel, jobPhase, resourceSummary, statusLabel, timeLabel, windowMin
 import { formatEthWithUnit } from '../eth';
 import { useResource } from '../useResource';
 import { cancelStoredJob, collectFunds, submitStoredJob } from '../chain';
+import { useProviderBalances } from '../useProviderBalances';
 import { walletError } from '../wallet';
 
 export function Status({ value }) {
@@ -38,6 +39,17 @@ export default function JobDetail({ api, id, notice }) {
   const partialRefund = job?.payment?.buyerRefund && job.payment.buyerRefund !== '0';
   const showRefund = onChain && !job.canCancel && job.canViewResults !== false &&
     (partialRefund || ['CANCELED', 'NO_QUORUM'].includes(job.status));
+  // The contract credits refunds to the submitting wallet's balance, and withdraw() empties that
+  // balance; it keeps no per-job record. So the refund has been collected once the balance is 0
+  // (or after a collect on this page), and only the submitting wallet can collect it.
+  const [refundCollected, setRefundCollected] = useState(false);
+  const refundBalance = useProviderBalances(api, job?.submitWallet, { enabled: !!showRefund });
+  const refundBalances = refundBalance.balances;
+  const refundWrongWallet = !!refundBalances && refundBalances.wallet.toLowerCase() !== refundBalances.account.toLowerCase();
+  const refundEmpty = refundCollected || refundBalances?.credits === 0n;
+  // until the balance is known; if it can't be read (no wallet, wrong chain, no contract), a click explains why
+  const refundUnreadable = !!refundBalance.error || (!!refundBalance.config && !refundBalance.available);
+  const refundChecking = !refundBalances && !refundUnreadable && !refundCollected;
 
   async function cancel() {
     if (cancelPending || !window.confirm(onChain
@@ -63,7 +75,10 @@ export default function JobDetail({ api, id, notice }) {
     setRefundNotice('');
     try {
       const { wei } = await collectFunds(await api.getConfig(), window.ethereum);
-      if (active.current) setRefundNotice(`Collected ${formatEthWithUnit(wei, 3, { wei: true })} to your wallet.`);
+      if (!active.current) return;
+      setRefundCollected(true);
+      setRefundNotice(`Collected ${formatEthWithUnit(wei, 3, { wei: true })} to your wallet.`);
+      refundBalance.refresh();
     } catch (problem) {
       if (active.current) setCancelError(walletError(problem));
     } finally {
@@ -139,8 +154,13 @@ export default function JobDetail({ api, id, notice }) {
         <button className="button" onClick={cancel} disabled={cancelPending}>{cancelPending ? (onChain ? 'Check your wallet…' : 'Canceling…') : onChain ? 'Cancel job and refund escrow' : 'Cancel job'}</button>
       </>}
       {showRefund && <>
-        <p>{partialRefund ? `${job.payment.buyerRefund} ETH of unused escrow was returned to your OffBalance balance.` : 'The escrowed price was returned to your OffBalance balance.'} Collect it to your wallet.</p>
-        <button className="button" onClick={collectRefund} disabled={refundPending}>{refundPending ? 'Check your wallet…' : 'Collect refund'}</button>
+        <p>{partialRefund ? `${job.payment.buyerRefund} ETH of unused escrow was returned to your OffBalance balance.` : 'The escrowed price was returned to your OffBalance balance.'}{' '}
+          {refundEmpty ? 'It has been collected to your wallet.'
+            : refundWrongWallet ? `Switch your wallet to ${refundBalances.account}, the wallet that submitted this job, to collect it.`
+            : 'Collect it to your wallet.'}</p>
+        <button className="button" onClick={collectRefund} disabled={refundPending || refundChecking || refundEmpty || refundWrongWallet}>
+          {refundPending ? 'Check your wallet…' : refundEmpty ? 'Refund collected' : 'Collect refund'}
+        </button>
       </>}
       {refundNotice && <p className="notice" role="status">{refundNotice}</p>}
       {cancelError && <p className="notice error" role="alert">{cancelError}</p>}

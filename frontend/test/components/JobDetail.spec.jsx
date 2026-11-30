@@ -1,9 +1,9 @@
 // The job page: the status badge and phase note for each server status, the blockchain submit
-// and cancel actions, result download, and how a paid job is shown (B8 in TESTING_PLAN.md).
+// and cancel actions, the refund button, result download, and how a paid job is shown (B8 in TESTING_PLAN.md).
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
-vi.mock('../../src/chain', () => ({ cancelStoredJob: vi.fn(), collectFunds: vi.fn(), submitStoredJob: vi.fn() }));
+vi.mock('../../src/chain', () => ({ cancelStoredJob: vi.fn(), collectFunds: vi.fn(), readProviderBalances: vi.fn(), submitStoredJob: vi.fn() }));
 const chain = await import('../../src/chain');
 const { default: JobDetail } = await import('../../src/components/JobDetail');
 
@@ -98,5 +98,53 @@ describe('JobDetail', () => {
     render(<JobDetail api={api(job({ status: 'PAYOUT', canViewResults: false, canCancel: false, submittedAt: '2026-11-17T00:00:00Z' }))} id="5" />);
     expect(await screen.findByText('Results are available to the job owner.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Download result' })).toBeNull();
+  });
+
+  describe('refund', () => {
+    const buyer = '0x1111111111111111111111111111111111111111';
+    const other = '0x3333333333333333333333333333333333333333';
+    const failed = job({ status: 'NO_QUORUM', submittedAt: '2026-11-17T00:00:00Z', canCancel: false, submitWallet: buyer });
+    const balances = (credits, wallet = buyer) => ({ wallet, account: buyer, credits, stake: 0n });
+    const button = name => screen.findByRole('button', { name });
+
+    test('a refund still in the contract can be collected, and the button is disabled once it is', async () => {
+      chain.readProviderBalances.mockResolvedValue(balances(30n));
+      chain.collectFunds.mockImplementation(async () => {
+        chain.readProviderBalances.mockResolvedValue(balances(0n));
+        return { hash: '0xabc', wei: 30n };
+      });
+      render(<JobDetail api={api(failed)} id="5" />);
+      const collect = await button('Collect refund');
+      await vi.waitFor(() => expect(collect.disabled).toBe(false));
+      expect(chain.readProviderBalances).toHaveBeenCalledWith(config, window.ethereum, expect.objectContaining({ account: buyer }));
+      fireEvent.click(collect);
+      expect((await button('Refund collected')).disabled).toBe(true);
+      expect(screen.getByText(/It has been collected to your wallet\./)).toBeTruthy();
+      expect(chain.collectFunds).toHaveBeenCalledTimes(1);
+    });
+
+    test('a refund collected earlier shows as collected when the page loads', async () => {
+      chain.readProviderBalances.mockResolvedValue(balances(0n));
+      render(<JobDetail api={api(failed)} id="5" />);
+      expect((await button('Refund collected')).disabled).toBe(true);
+      expect(screen.queryByRole('button', { name: 'Collect refund' })).toBeNull();
+    });
+
+    test('another wallet connected: the button waits for the wallet that submitted the job', async () => {
+      chain.readProviderBalances.mockResolvedValue(balances(30n, other));
+      render(<JobDetail api={api(failed)} id="5" />);
+      expect(await screen.findByText(new RegExp(`Switch your wallet to ${buyer}`))).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Collect refund' }).disabled).toBe(true);
+    });
+
+    test('if the balance cannot be read, the button stays usable so a click explains why', async () => {
+      chain.readProviderBalances.mockRejectedValue(new Error('Connect an Ethereum wallet first.'));
+      chain.collectFunds.mockRejectedValue(new Error('Connect an Ethereum wallet first.'));
+      render(<JobDetail api={api(failed)} id="5" />);
+      const collect = await button('Collect refund');
+      await vi.waitFor(() => expect(collect.disabled).toBe(false));
+      fireEvent.click(collect);
+      expect((await screen.findByRole('alert')).textContent).toContain('Connect an Ethereum wallet first.');
+    });
   });
 });
