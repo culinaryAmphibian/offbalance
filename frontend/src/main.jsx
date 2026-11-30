@@ -9,7 +9,7 @@ import JobForm from "./components/JobForm";
 import JobDetail, { ResourceError, Status } from "./components/JobDetail";
 import ProviderSetup from "./components/ProviderSetup";
 import CollectFunds from "./components/CollectFunds";
-import { formatEth } from "./eth";
+import { ethParts } from "./eth";
 import { useProviderBalances } from "./useProviderBalances";
 import "./stylesheets/app.css";
 
@@ -152,17 +152,15 @@ function Overview({ view, setView }) {
 		["Completed jobs", summary?.completedJobs],
 		[
 			isBuyer ? "Total spent" : "Total earned",
-			formatEth(isBuyer ? summary?.totalSpent : summary?.totalEarned),
-			"ETH",
+			...ethParts(isBuyer ? summary?.totalSpent : summary?.totalEarned),
 		],
 	];
-	if (isBuyer) stats.push(["Currently escrowed", formatEth(summary?.currentEscrowed), "ETH"]);
+	if (isBuyer) stats.push(["Currently escrowed", ...ethParts(summary?.currentEscrowed)]);
 	else stats.push([
 		"Current stake",
-		chain.available
-			? formatEth(chain.balances?.stake, 3, { wei: true })
-			: formatEth(summary?.currentStake),
-		"ETH",
+		...(chain.available
+			? ethParts(chain.balances?.stake, 3, { wei: true })
+			: ethParts(summary?.currentStake)),
 	]);
 	return (
 		<>
@@ -270,10 +268,10 @@ function Overview({ view, setView }) {
 											<td className="numeric mono">
 												{isBuyer
 													? (job.maxPrice ?? "—")
-													: formatEth(job.earnings)}
+													: ethParts(job.earnings)[0]}
 												<span className="currency">
 													{" "}
-													{isBuyer ? "ETH / h" : "ETH"}
+													{isBuyer ? "ETH / h" : ethParts(job.earnings)[1]}
 												</span>
 											</td>
 										</tr>

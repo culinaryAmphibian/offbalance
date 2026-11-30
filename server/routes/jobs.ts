@@ -5,7 +5,8 @@ import { StorageError, MAX_RESULT_BYTES } from "../storage/results.ts";
 import { config } from "../config.ts";
 import { isValidObjectId } from "mongoose";
 import { requireAuth } from "../middleware/auth.ts";
-import { AccountModel, BuildModel, BuildStatus, JobModel, JobStatus, nextSeq } from "../models/index.ts";
+import { AccountModel, BuildModel, BuildStatus, JobModel, JobStatus, nextSeq, TERMINAL_STATUSES } from "../models/index.ts";
+import { decimalString } from "../models/decimal.ts";
 import { registry } from "../services/registry.ts";
 import { loadJob, type Deps } from "./deps.ts";
 import { serializeJob } from "./serialize.ts";
@@ -32,7 +33,15 @@ export function jobRoutes({ chain, matcher, results }: Deps): Router {
 		...(String(job.owner) === String(me) ? { submitWallet: job.buyerWallet ?? wallet, quoteId: job.quoteId } : {}),
 		canSubmit: String(job.owner) === String(me) && Boolean(chain?.supportsQuotedPricing) && Boolean(job.quoteId) && !job.submittedAt && job.status === JobStatus.PENDING,
 		canCancel: String(job.owner) === String(me) && cancelable(job),
+		...providerEarnings(job, me),
 	});
+	// A provider's own payout for the job (the dashboard's Earnings column): exact ETH once paid,
+	// "0" when the job ended without paying it (no consensus, canceled, slashed), null until then.
+	const providerEarnings = (job: Parameters<typeof serializeJob>[0], me: unknown) => {
+		if (!job.providers.some(p => String(p) === String(me))) return {};
+		const mine = (job.payouts ?? []).find(p => String(p.provider) === String(me) && p.amount != null);
+		return { earnings: mine ? decimalString(mine.amount!) : TERMINAL_STATUSES.includes(job.status as JobStatus) ? "0" : null };
+	};
 	// Pending with nobody assigned; or canceled here while the buyer's submitJob was still in
 	// flight, so the escrow landed on chain anyway and only the buyer's cancelJob() returns it.
 	const cancelable = (job: Parameters<typeof serializeJob>[0]) =>

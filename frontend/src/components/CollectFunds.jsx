@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { collectFunds } from '../chain';
-import { formatEth } from '../eth';
+import { ethParts, formatEthWithUnit } from '../eth';
 import { walletError } from '../wallet';
 
 // The contract keeps each provider's earnings plus returned stakes as credits;
@@ -29,7 +29,7 @@ export default function CollectFunds({ chain, onCollected }) {
     try {
       const { wei } = await collectFunds(chain.config, window.ethereum);
       if (!active.current) return;
-      setNotice(`Collected ${formatEth(wei, 3, { wei: true })} ETH to your wallet.`);
+      setNotice(`Collected ${formatEthWithUnit(wei, 3, { wei: true })} to your wallet.`);
       chain.refresh();
       onCollected?.();
     } catch (problem) {
@@ -45,8 +45,8 @@ export default function CollectFunds({ chain, onCollected }) {
         <div>
           <h2 id="collect-heading">Available to collect</h2>
           <p className="collect-amount">
-            {balances ? formatEth(balances.credits, 3, { wei: true }) : '—'}
-            <span className="unit">ETH</span>
+            {balances ? ethParts(balances.credits, 3, { wei: true })[0] : '—'}
+            <span className="unit">{balances ? ethParts(balances.credits, 3, { wei: true })[1] : 'ETH'}</span>
           </p>
           <p className="muted form-note">Earnings plus stakes returned from settled jobs. Sent straight to your connected wallet.</p>
         </div>

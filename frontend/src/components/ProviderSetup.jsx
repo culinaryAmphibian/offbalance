@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { timeLabel } from '../jobs';
-import { formatEth } from '../eth';
+import { formatEthWithUnit } from '../eth';
 import { useProviderBalances } from '../useProviderBalances';
 import { useResource } from '../useResource';
 import { ResourceError } from './JobDetail';
@@ -92,8 +92,8 @@ export default function ProviderSetup({ api, clientKey, wallet }) {
       <dl className="detail-grid">
         <div><dt>Last seen</dt><dd>{timeLabel(provider.lastSeen)}</dd></div>
         <div><dt>Current stake</dt><dd>{chain.available
-          ? (chain.balances?.stake != null ? `${formatEth(chain.balances.stake, 3, { wei: true })} ETH` : '—')
-          : provider.currentStake == null ? '—' : `${formatEth(provider.currentStake)} ETH`}</dd></div>
+          ? (chain.balances?.stake != null ? formatEthWithUnit(chain.balances.stake, 3, { wei: true }) : '—')
+          : provider.currentStake == null ? '—' : formatEthWithUnit(provider.currentStake)}</dd></div>
         {machine?.cpu && <>
           <div><dt>CPU</dt><dd>
             {machine.cpu.model}<br />

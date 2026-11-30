@@ -260,6 +260,23 @@ describe("server API edge cases", { skip: !uri && "set MONGODB_URI to run" }, ()
 			const buyerList = await call("GET", "/jobs?role=buyer", { as: "provider" });
 			assert.ok(!buyerList.body.jobs.some((j: { id: number }) => j.id === job.onChainJobId));
 		});
+
+		test("a provider sees its own payout as the job's earnings", async () => {
+			const both = [accountIds.provider, accountIds.other];
+			const paid = await createJob({ providers: both, minNodesToRunOn: 2, minNodesToAgree: 2, status: JobStatus.PAYOUT,
+				payouts: [{ provider: accountIds.provider, amount: "0.000000001666666667" }, { provider: accountIds.other, amount: "0.5" }] });
+			const running = await createJob({ providers: both, minNodesToRunOn: 2, minNodesToAgree: 2, status: JobStatus.COMMIT_PHASE });
+			const unpaid = await createJob({ providers: both, minNodesToRunOn: 2, minNodesToAgree: 2, status: JobStatus.NO_QUORUM });
+			const earnings = async (who: User) => Object.fromEntries((await call("GET", "/jobs?role=provider", { as: who })).body.jobs
+				.map((j: { id: number; earnings?: string | null }) => [j.id, j.earnings]));
+			const mine = await earnings("provider");
+			assert.equal(mine[paid.onChainJobId], "0.000000001666666667", "its own payout, exactly, not the other provider's");
+			assert.equal(mine[running.onChainJobId], null, "not paid yet");
+			assert.equal(mine[unpaid.onChainJobId], "0", "ended without a payout");
+			assert.equal((await earnings("other"))[paid.onChainJobId], "0.5");
+			const asBuyer = await call("GET", `/jobs/${paid.onChainJobId}`, { as: "buyer" });
+			assert.equal(asBuyer.body.job.earnings, undefined, "the buyer view has no provider earnings");
+		});
 	});
 
 	describe("cancelling a job", () => {
