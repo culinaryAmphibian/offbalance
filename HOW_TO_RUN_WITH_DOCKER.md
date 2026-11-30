@@ -202,10 +202,10 @@ What to expect, so you can tell when something is stuck:
 
 1. The buyer submits a job in the UI, and MetaMask escrows the price.
 2. The server matches idle providers and assigns them on chain. The contract fixes each provider's stake at that moment: 0.006 ETH for a new provider, falling toward 0.001 ETH as its reputation grows.
-3. **Staking,** up to 30 s. Each provider client deposits its stake. The server closes staking as soon as everyone has staked. Providers that didn't stake in time are dropped, and if fewer than the required number of agreeing providers remain, the job ends with no quorum and everyone is refunded.
+3. **Staking,** up to 60 s. Each provider client deposits its stake. The server closes staking as soon as everyone has staked. Providers that didn't stake in time are dropped, and if fewer than the required number of agreeing providers remain, the job ends with no quorum and everyone is refunded.
 4. **Commit.** Providers run the container and commit a hash of the result. This lasts the job's execution time.
-5. **Reveal,** about 15 s. Providers reveal their results, and the contract checks for agreement.
-6. **Delivery,** about 30 s. Providers upload the result to the server.
+5. **Reveal,** about 60 s. Providers reveal their results, and the contract checks for agreement.
+6. **Delivery,** about 60 s. Providers upload the result to the server.
 7. **Settlement.** Providers who revealed the agreed result get their stake back plus an equal share of the price and of every slashed stake, as credits collected with **Collect funds**. Providers who staked but gave a different result, or never committed or revealed, lose their stake. With no quorum, the buyer gets the price back and every provider gets its stake back.
 
 The server moves each job through these phases by itself. Its logs show `Job N: finalizeProviderSelection done`, `Job N: startRevealPhase in Xs` and `… done` for each step.

@@ -113,7 +113,7 @@ Never remove the `result-usage` volume to reset the R2 cost limits.
 ## 8. Switching to Sepolia
 
 Prerequisites, tracked in the deployment plan:
-- configurable phase windows in the contract (the 15–30 s windows are shorter than Sepolia's block times plus confirmations);
+- phase windows long enough for Sepolia's 12 s blocks plus confirmations (every window is now 60 s);
 - `blockchain/scripts/deploy-sepolia.ts`, which writes `blockchain/deployments/sepolia.json` and prints the deploy block;
 - funded **new** wallets. The Hardhat keys are public and get drained instantly.
 

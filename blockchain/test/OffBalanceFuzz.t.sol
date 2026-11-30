@@ -62,7 +62,7 @@ contract OffBalanceFuzzTest is OffBalanceFixture {
         if (roll < 80) return _actTransition();
         if (roll < 82) return _actCancel();
         if (roll < 88) return _actWithdraw();
-        vm.warp(block.timestamp + _next() % 25); // time passes; windows are 10-30, 15 and 30 s
+        vm.warp(block.timestamp + _next() % 25); // time passes; the phase windows are 60 s
     }
 
     // a random k with 2k > quorum and k <= quorum (TESTING_PLAN.md B6)

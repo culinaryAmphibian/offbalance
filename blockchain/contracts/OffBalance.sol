@@ -133,11 +133,13 @@ contract OffBalance {
     mapping(address => uint256) public sessionKeyNonce;
     mapping(address => mapping(bytes32 => bool)) private submittedQuotes;
 
-    // Demo-length windows, in seconds. Providers have PENDING_WINDOW after assignment to deposit
-    // their stake; the server finalizes early once every assigned provider has staked.
-    uint256 public constant PENDING_WINDOW = 30;
-    uint256 public constant REVEAL_WINDOW = 15;
-    uint256 public constant DELIVERY_WINDOW = 30;
+    // Phase windows, in seconds. One minute is several blocks on Sepolia (12 s blocks), so a
+    // transaction that misses a block or two still lands in time. Providers have PENDING_WINDOW
+    // after assignment to deposit their stake; the server finalizes early once every assigned
+    // provider has staked.
+    uint256 public constant PENDING_WINDOW = 60;
+    uint256 public constant REVEAL_WINDOW = 60;
+    uint256 public constant DELIVERY_WINDOW = 60;
 
     // Base stake. A provider's stake is STAKE * (1 + MAX_EXTRA_STAKE * 2^(-reputation / REPUTATION_HALF_LIFE)),
     // so it starts at 6 * STAKE for a new provider and decays toward STAKE as reputation grows.

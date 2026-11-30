@@ -304,8 +304,8 @@ class ProviderClient():
             self._delivering.add(job_id)
         threading.Thread(target=self._deliverResult, args=(job_id, *result), daemon=True).start()
 
-    # The delivery window is 30s on chain; stop retrying a little before it closes.
-    DELIVERY_RETRY_S = 25
+    # The delivery window is 60s on chain; stop retrying a little before it closes.
+    DELIVERY_RETRY_S = 55
     DELIVERY_RETRY_INTERVAL_S = 2
 
     def _deliverResult(self, job_id, output_dir, result_hash, remaining=DELIVERY_RETRY_S):

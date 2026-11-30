@@ -2,7 +2,7 @@
 # Run OffBalance's automated test suites (see TESTING_PLAN.md, Section 2) and print a summary.
 #
 #   ./test-all.sh                     contract, client, frontend, server
-#   ./test-all.sh --system            ...plus the full-stack system test (~8 min, needs Docker)
+#   ./test-all.sh --system            ...plus the full-stack system test (~11 min, needs Docker)
 #   ./test-all.sh --browser           ...plus the Playwright browser tests that need no demo server
 #   ./test-all.sh --only client,server
 #   ./test-all.sh --fail-fast

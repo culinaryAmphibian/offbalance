@@ -49,7 +49,7 @@ async function until<T>(what: string, check: () => Promise<T | undefined | false
 	throw new Error(`timed out waiting for ${what}`);
 }
 
-describe("the server drives staking and survives restarts", { skip: !uri && "set MONGODB_URI to run", timeout: 400_000 }, () => {
+describe("the server drives staking and survives restarts", { skip: !uri && "set MONGODB_URI to run", timeout: 900_000 }, () => {
 	let node: ChildProcess;
 	let mongoose: typeof import("mongoose").default;
 	let stopServer = async () => {};
@@ -62,6 +62,8 @@ describe("the server drives staking and survives restarts", { skip: !uri && "set
 	let startServer: () => Promise<Awaited<ReturnType<typeof import("../services/chain.ts").Chain.connect>>>;
 	let createJob: (jobId: number, k: number, providers: number) => Promise<void>;
 	let checkpointBlock: () => Promise<number>;
+	// the contract's phase windows, in ms: the server waits each one out in real time
+	let windowMs = { pending: 0, reveal: 0, delivery: 0 };
 
 	const read = <T>(functionName: string, args: unknown[]) => rpc.readContract({ address, abi, functionName, args }) as Promise<T>;
 	const send = async (who: string, functionName: string, args: unknown[], value = 0n) => {
@@ -99,6 +101,8 @@ describe("the server drives staking and survives restarts", { skip: !uri && "set
 		const deployer = wallets.deployer;
 		const deployHash = await deployer.deployContract({ abi, bytecode: artifact.bytecode as Hex, account: deployer.account!, chain: null });
 		address = (await rpc.waitForTransactionReceipt({ hash: deployHash })).contractAddress as Address;
+		const [pending, reveal, delivery] = await Promise.all(["PENDING_WINDOW", "REVEAL_WINDOW", "DELIVERY_WINDOW"].map(f => read<bigint>(f, [])));
+		windowMs = { pending: Number(pending) * 1000, reveal: Number(reveal) * 1000, delivery: Number(delivery) * 1000 };
 		const deploymentFile = path.join(mkdtempSync(path.join(tmpdir(), "offbalance-e2e-restart-")), "localhost.json");
 		writeFileSync(deploymentFile, JSON.stringify({ chainId: 31337, address, abi }));
 
@@ -169,11 +173,11 @@ describe("the server drives staking and survives restarts", { skip: !uri && "set
 		await stake("p2", 1);
 		const stake2 = await stake("p1", 2);
 
-		// nobody else stakes, so the server has to wait out the 30 s window to close staking
+		// nobody else stakes, so the server has to wait out the staking window to close staking
 		const [, pending] = await deadlines(1);
-		const job2 = await until("job 2 ends for lack of stakers", async () => await status(2) === NO_QUORUM, 90_000);
+		const job2 = await until("job 2 ends for lack of stakers", async () => await status(2) === NO_QUORUM, windowMs.pending + 60_000);
 		assert.ok(job2);
-		await until("job 1 commit phase", async () => await status(1) === COMMIT, 90_000);
+		await until("job 1 commit phase", async () => await status(1) === COMMIT, windowMs.pending + 60_000);
 		const now = (await rpc.getBlock()).timestamp;
 		assert.ok(now > pending, "staking closed only after the window");
 		assert.deepEqual((await read<Address[]>("getAssignedProviders", [1n])).map(a => a.toLowerCase()).sort(),
@@ -185,7 +189,7 @@ describe("the server drives staking and survives restarts", { skip: !uri && "set
 		await until("job 1 reveal phase", async () => await status(1) === REVEAL);
 		await send("p1", "submitReveal", [1n, result, salt(1, "p1")]);
 		await send("p2", "submitReveal", [1n, result, salt(1, "p2")]);
-		await until("job 1 payout", async () => await status(1) === PAID, 120_000);
+		await until("job 1 payout", async () => await status(1) === PAID, windowMs.reveal + windowMs.delivery + 75_000);
 
 		const credits = await Promise.all([wallets.buyer.account!.address, p1, p2, p3].map(a => read<bigint>("credits", [a])));
 		const share = priceA / 2n;
@@ -228,6 +232,6 @@ describe("the server drives staking and survives restarts", { skip: !uri && "set
 		await until("job 3 reveal phase after the restart", async () => await status(3) === REVEAL, (EXECUTION_TIME + 20) * 1000);
 		await send("p1", "submitReveal", [3n, result, salt(3, "p1")]);
 		await send("p2", "submitReveal", [3n, result, salt(3, "p2")]);
-		await until("job 3 payout", async () => await status(3) === PAID, 90_000);
+		await until("job 3 payout", async () => await status(3) === PAID, windowMs.reveal + windowMs.delivery + 60_000);
 	});
 });

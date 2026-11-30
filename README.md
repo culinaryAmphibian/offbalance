@@ -179,7 +179,7 @@ The client polls for new blocks every second. It only sees events from blocks mi
 
 ### Running a job
 
-1. `PROVIDER_SELECTED` for this provider's wallet: the client deposits the stake named in the event (`submitStake`; fixed at assignment from the wallet's reputation), then fetches the job manifest from `GET /jobManifest/:jobId` and prepares `~/.offbalance/jobs/<jobId>/output/`. The server closes staking as soon as every assigned provider has staked (or after 30 s, dropping anyone who didn't).
+1. `PROVIDER_SELECTED` for this provider's wallet: the client deposits the stake named in the event (`submitStake`; fixed at assignment from the wallet's reputation), then fetches the job manifest from `GET /jobManifest/:jobId` and prepares `~/.offbalance/jobs/<jobId>/output/`. The server closes staking as soon as every assigned provider has staked (or after 60 s, dropping anyone who didn't).
 2. `COMMIT_PHASE_START`: `RunManager` runs the manifest's `image` + `command` in a container, on a background thread. It pulls the image if it's missing.
    - The host output folder is mounted at **`/output`** inside the container. The job must write its result there; stdout is ignored.
    - The container runs as your uid:gid, so the files it writes are yours.
@@ -235,9 +235,9 @@ submitJob 1 100 3 2 60 img --value 100
 assignProviders 1 p1,p2,p3   # PROVIDER_SELECTED ×3, COMMIT_PHASE_START
 advance 61                   # commit deadline = assign time + executionTime
 startRevealPhase 1           # REVEAL_PHASE_START
-advance 16                   # REVEAL_WINDOW (15 s)
+advance 61                   # REVEAL_WINDOW (60 s)
 endRevealPhase 1             # CONSENSUS_REACHED + DELIVERY_PHASE_START, or NO_QUORUM
-advance 31                   # DELIVERY_WINDOW (30 s)
+advance 61                   # DELIVERY_WINDOW (60 s)
 endDeliveryPhase 1           # PAID / SLASHED, DELIVERED
 ```
 
@@ -273,8 +273,8 @@ The contract has no timers: its phase transitions are public functions that only
 | Event | Server calls, once chain time passes | Deadline |
 |---|---|---|
 | `COMMIT_PHASE_START` | `startRevealPhase` | `commitDeadline` = assign time + the job's execution time |
-| `REVEAL_PHASE_START` | `endRevealPhase` (consensus; `NO_QUORUM` ends the job) | `revealDeadline` (+`REVEAL_WINDOW`, 15 s) |
-| `DELIVERY_PHASE_START` | `endDeliveryPhase` (payout) | `deliveryDeadline` (+`DELIVERY_WINDOW`, 30 s) |
+| `REVEAL_PHASE_START` | `endRevealPhase` (consensus; `NO_QUORUM` ends the job) | `revealDeadline` (+`REVEAL_WINDOW`, 60 s) |
+| `DELIVERY_PHASE_START` | `endDeliveryPhase` (payout) | `deliveryDeadline` (+`DELIVERY_WINDOW`, 60 s) |
 
 Deadlines come from the contract's `getDeadlines`, so the windows live only in `OffBalance.sol`. The server waits until one second past the deadline in chain time. If the call reverts with "… not ended", chain time hasn't caught up yet and it checks again. "Not in … phase" means someone else already advanced the job (anyone may call these functions), so it leaves the job alone. Any other failure is retried with backoff. Pending timers live in memory, so a server restart forgets them.
 

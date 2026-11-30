@@ -7,10 +7,10 @@
 //   1. happy path: 3 real providers agree -> PAID, the buyer downloads the result
 //   2. no consensus: every provider's output is random -> NO_QUORUM, everyone refunded
 //   3. a cheater: the scripted provider commits a made-up answer -> slashed, the others paid
-//   4. a no-show: the scripted provider never stakes -> dropped after the 30 s window, job goes on
+//   4. a no-show: the scripted provider never stakes -> dropped after the 60 s window, job goes on
 //   5. the buyer cancels while a no-show keeps staking open -> everyone refunded
 //
-// Takes about 8 minutes. Needs MONGODB_URI, a Docker daemon, blockchain/ installed, and a Python
+// Takes about 11 minutes. Needs MONGODB_URI, a Docker daemon, blockchain/ installed, and a Python
 // with the client's requirements (TEST_PYTHON, default python3). Skipped when any is missing.
 //   MONGODB_URI=mongodb://127.0.0.1:27017 TEST_PYTHON=../client/.venv/bin/python npm run test:system
 import { after, before, describe, test } from "node:test";
@@ -26,7 +26,7 @@ const booked = (rate: string) => (parseEther(rate) * BigInt(WINDOW) + 3599n) / 3
 const ESCROW = 3n * booked(PRICE);
 const PROVIDER_CHARGE = booked("0.001");
 
-describe("full stack with real provider clients and Docker", { skip: missingRequirements(), timeout: 900_000 }, () => {
+describe("full stack with real provider clients and Docker", { skip: missingRequirements(), timeout: 1_800_000 }, () => {
 	let local: LocalStack;
 	let stack: Stack;
 	let scripted: ScriptedProvider;
@@ -145,7 +145,7 @@ describe("full stack with real provider clients and Docker", { skip: missingRequ
 		assert.ok((await assigned(id)).includes(scripted.address.toLowerCase()), "the no-show was assigned");
 		const before = await stack.credits(scripted.address);
 
-		await stack.waitForStatus(id, [Status.COMMIT], 120_000);
+		await stack.waitForStatus(id, [Status.COMMIT], 180_000);
 		assert.ok((await stack.rpc.getBlock()).timestamp > pending, "staking stayed open for the full window");
 		const kept = await assigned(id);
 		assert.ok(!kept.includes(scripted.address.toLowerCase()), "the no-show was dropped");
@@ -156,7 +156,7 @@ describe("full stack with real provider clients and Docker", { skip: missingRequ
 	}));
 
 	test("5. the buyer cancels while staking is still open: everyone is refunded", () => scenario(async () => {
-		scripted.behaviour = "no-show"; // keeps staking open for 30 s
+		scripted.behaviour = "no-show"; // keeps staking open for 60 s
 		const buyer = stack.buyer.account!.address;
 		const id = await stack.submitJob({ name: "canceled", command: ["sh", "-c", "echo never > /output/result.txt"],
 			providers: 3, agree: 2, window: WINDOW, maxPrice: PRICE });

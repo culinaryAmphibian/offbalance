@@ -74,7 +74,7 @@ class CuttableProxy {
 	}
 }
 
-describe("the server survives chain and database outages", { skip: !hasDocker && "needs Docker", timeout: 600_000 }, () => {
+describe("the server survives chain and database outages", { skip: !hasDocker && "needs Docker", timeout: 900_000 }, () => {
 	const container = `offbalance-outage-mongo-${process.pid}`;
 	let node: ChildProcess;
 	let proxy: CuttableProxy;
@@ -87,6 +87,8 @@ describe("the server survives chain and database outages", { skip: !hasDocker &&
 	let abi: Abi;
 	let address: Address;
 	let nextJob = 1;
+	// the contract's phase windows, in ms: the server waits each one out in real time
+	let windowMs = { reveal: 0, delivery: 0 };
 	const logs: string[] = [];
 	const wallets: Record<string, ReturnType<typeof createWalletClient>> = {};
 
@@ -147,6 +149,8 @@ describe("the server survives chain and database outages", { skip: !hasDocker &&
 		abi = artifact.abi;
 		const hash = await wallets.deployer.deployContract({ abi, bytecode: artifact.bytecode, account: wallets.deployer.account!, chain: null });
 		address = (await rpc.waitForTransactionReceipt({ hash })).contractAddress as Address;
+		const [reveal, delivery] = await Promise.all(["REVEAL_WINDOW", "DELIVERY_WINDOW"].map(f => read<bigint>(f, [])));
+		windowMs = { reveal: Number(reveal) * 1000, delivery: Number(delivery) * 1000 };
 		const deploymentFile = path.join(mkdtempSync(path.join(tmpdir(), "offbalance-outage-")), "localhost.json");
 		writeFileSync(deploymentFile, JSON.stringify({ chainId: 31337, address, abi }));
 
@@ -212,7 +216,7 @@ describe("the server survives chain and database outages", { skip: !hasDocker &&
 		assert.ok(logs.some(l => /startRevealPhase failed .*retrying|reading deadlines failed/.test(l)), `the orchestrator saw the outage and retried; its log:\n${logs.join("\n")}`);
 		await send("p1", "submitReveal", [BigInt(jobId), RESULT, salt(jobId, "p1")]);
 		await send("p2", "submitReveal", [BigInt(jobId), RESULT, salt(jobId, "p2")]);
-		await until(`job ${jobId} payout`, async () => await status(jobId) === PAID, 120_000);
+		await until(`job ${jobId} payout`, async () => await status(jobId) === PAID, windowMs.reveal + windowMs.delivery + 75_000);
 		await until("the database to follow", async () => (await models.JobModel.findOne({ onChainJobId: jobId }))?.status === models.JobStatus.PAYOUT, 30_000);
 	});
 
@@ -226,10 +230,13 @@ describe("the server survives chain and database outages", { skip: !hasDocker &&
 		const [, , , revealDeadline] = await deadlines(jobId);
 
 		docker("stop", container);
-		await until("chain time past the reveal deadline", async () => await chainTime() > revealDeadline + 5n, 60_000);
-		docker("start", container);
+		try {
+			await until("chain time past the reveal deadline", async () => await chainTime() > revealDeadline + 5n, windowMs.reveal + 45_000);
+		} finally {
+			docker("start", container); // even on failure, or the next test starts with MongoDB down
+		}
 
-		await until(`job ${jobId} payout after MongoDB came back`, async () => await status(jobId) === PAID, 180_000);
+		await until(`job ${jobId} payout after MongoDB came back`, async () => await status(jobId) === PAID, windowMs.delivery + 150_000);
 		const saved = await until("the database to catch up", async () => {
 			const job = await models.JobModel.findOne({ onChainJobId: jobId });
 			return job?.status === models.JobStatus.PAYOUT && job;

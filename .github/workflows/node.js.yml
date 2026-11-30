@@ -126,7 +126,7 @@ jobs:
 
   system:
     # The whole stack with nothing mocked: chain, HTTPS server, MongoDB and three real provider
-    # clients running real Docker jobs (server/test/system-full-stack.test.ts, about 8 minutes).
+    # clients running real Docker jobs (server/test/system-full-stack.test.ts, about 11 minutes).
     runs-on: ubuntu-22.04
     services:
       mongo:
