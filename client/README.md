@@ -16,6 +16,33 @@ Has the following responsibilities:
 
 ---
 
+## Joining the deployed demo (Sepolia)
+
+The demo runs at **https://offbalance-iota.vercel.app**, backed by the EC2 server and the
+Sepolia testnet. Docker and Python 3 are required.
+
+1. In MetaMask, switch to **Sepolia** (turn on "Show test networks") and get some Sepolia ETH.
+2. Open the site and sign in. In **Provider setup**:
+   - copy the **API key**;
+   - click **Authorize provider client** and copy the **session key**;
+   - set an hourly price.
+3. Send about **0.015 Sepolia ETH to the session key's address**. The client signs stakes,
+   commits and reveals with it, so it pays the stake and the gas.
+4. From `client/`, run the client (set up the venv first if needed):
+
+   ```bash
+   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+   .venv/bin/python main.py --sepolia
+   ```
+
+   Paste the two keys when asked. `--sepolia` points the client at
+   `https://18-118-215-67.sslip.io:5000` and a public Sepolia RPC, and keeps its state in
+   `~/.offbalance/sepolia-providers`. `OFFBALANCE_SERVER_URL`, `RPC_URL` and
+   `OFFBALANCE_STATE_DIR` override these, for example to use your own Alchemy or Infura RPC.
+   To run two providers on one machine, give each its own `OFFBALANCE_STATE_DIR`.
+
+---
+
 ## Hardware profile
 
 On startup `BenchmarkManager` (in [`benchmark/`](benchmark/)) reports the machine to `POST /scores` as specs plus benchmarks in real units. It takes about 6 seconds, plus the GPU benchmark if there is a GPU. It measures what this process can use, so inside a VM or a CPU-pinned container it reports that allocation, not the host's.

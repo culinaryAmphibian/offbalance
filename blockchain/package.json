@@ -6,6 +6,7 @@
   "scripts": {
     "chain": "hardhat node",
     "deploy:local": "hardhat run scripts/deploy-local.ts --network localhost",
+    "deploy:sepolia": "hardhat run scripts/deploy-sepolia.ts --network sepolia",
     "dev": "bash scripts/dev.sh",
     "test": "hardhat test",
     "test:gas": "hardhat test solidity --gas-stats",

@@ -2,6 +2,7 @@
 #
 #   python3 main.py                        # prompts for the API key + session key (see Credentials.py)
 #   python3 main.py --dev --provider 2     # keys from dev.env: the provider wallet signs directly
+#   python3 main.py --sepolia              # the deployed demo: EC2 server + Sepolia (prompts for keys)
 #
 # Startup:
 #   1. credentials: API key (Provider Setup page) + session key ("Authorize provider client")
@@ -33,6 +34,11 @@ RPC_URL = os.environ.get('RPC_URL', 'http://127.0.0.1:8545')
 # written by `npm run deploy:local` in blockchain/
 DEPLOYMENT_FILE = REPO_ROOT / os.environ.get('OFFBALANCE_DEPLOYMENT', 'blockchain/deployments/localhost.json')
 
+# --sepolia: the deployed demo (UI: https://offbalance-iota.vercel.app). The environment still overrides these.
+SEPOLIA_SERVER_URL = 'https://18-118-215-67.sslip.io:5000'
+SEPOLIA_RPC_URL = 'https://ethereum-sepolia-rpc.publicnode.com'
+SEPOLIA_CHAIN_ID = 11155111
+
 # warn when the session key is about to stop working, or can't afford a stake plus some gas
 EXPIRY_WARNING_SECONDS = 24 * 60 * 60
 GAS_HEADROOM_WEI = Web3.to_wei(0.005, 'ether')
@@ -43,7 +49,21 @@ def parse_args() -> argparse.Namespace:
                         help="local hardhat mode: provider key from dev.env, API key defaults to dev/dev2/dev3/dev4")
     parser.add_argument('--provider', type=int, default=1,
                         help="with --dev: which PROVIDER_N_PRIVATE_KEY from dev.env to use (default 1)")
-    return parser.parse_args()
+    parser.add_argument('--sepolia', action='store_true',
+                        help=f"the deployed demo: server {SEPOLIA_SERVER_URL}, Sepolia RPC {SEPOLIA_RPC_URL} "
+                             "(OFFBALANCE_SERVER_URL / RPC_URL still override)")
+    args = parser.parse_args()
+    if args.sepolia and args.dev:
+        parser.error("--dev uses the public Hardhat keys and can't be combined with --sepolia")
+    return args
+
+def endpoints(sepolia: bool) -> tuple[str, str, str]:
+    """Server URL, RPC URL and state directory. Sepolia keeps its own state directory so a
+    provider journal from a local Hardhat chain never meets the deployed one."""
+    if not sepolia:
+        return BASE_URL, RPC_URL, os.environ.get('OFFBALANCE_STATE_DIR', str(Path.home() / '.offbalance' / 'providers'))
+    return (os.environ.get('OFFBALANCE_SERVER_URL', SEPOLIA_SERVER_URL), os.environ.get('RPC_URL', SEPOLIA_RPC_URL),
+            os.environ.get('OFFBALANCE_STATE_DIR', str(Path.home() / '.offbalance' / 'sepolia-providers')))
 
 def load_dev_env() -> dict[str, str]:
     env = {}
@@ -110,12 +130,16 @@ def main():
     # OFFBALANCE_SKIP_GPU_BENCHMARK=1 reports GPUs without benchmarking them (they then aren't offered for jobs)
     be_mgr = BenchmarkManager(gpu_benchmarks=gpu_benchmarks_enabled())
 
-    w3 = Web3(Web3.HTTPProvider(RPC_URL))
+    server_url, rpc_url, state_dir = endpoints(args.sepolia)
+    w3 = Web3(Web3.HTTPProvider(rpc_url))
     if not w3.is_connected():
-        raise ConnectionError(f"Hardhat node is not reachable at {RPC_URL}")
+        raise ConnectionError(f"The chain RPC is not reachable at {rpc_url}")
+    if args.sepolia and w3.eth.chain_id != SEPOLIA_CHAIN_ID:
+        sys.exit(f"RPC_URL {rpc_url} is chain {w3.eth.chain_id}, not Sepolia ({SEPOLIA_CHAIN_ID}).")
+    print(f"Server {server_url}, chain {w3.eth.chain_id} via {rpc_url}")
 
     # 2. the server identifies us by the API key and tells us which contract to use
-    s_mgr = ServerManager(BASE_URL, creds.api_key)
+    s_mgr = ServerManager(server_url, creds.api_key)
     bc_mgr = None
     try:
         addr_str, contract_abi = ask_for_contract(s_mgr)
@@ -128,7 +152,6 @@ def main():
         creds = creds.with_owner(resolve_owner(contract, w3, creds, args.dev))
 
         # 4. managers built from the credentials
-        state_dir = os.environ.get('OFFBALANCE_STATE_DIR', str(Path.home() / '.offbalance' / 'providers'))
         bc_mgr = BlockchainManager(w3, contract, creds, state_dir=state_dir)
         print(f"Provider {creds.owner} (signing with {creds.session_address}) listening to {contract_addr}")
 
