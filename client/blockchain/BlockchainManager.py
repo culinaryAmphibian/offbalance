@@ -1,12 +1,15 @@
 from blockchain.BlockchainEvent import BlockchainEvent
 from web3 import Web3
-from web3.exceptions import BlockNotFound
+from web3.exceptions import BlockNotFound, Web3RPCError
 from eth_abi import encode
 from Credentials import Credentials
 from blockchain.Contract import ProviderContractWrapper, TransactionRetry, hex_bytes
 from blockchain.State import ProviderState, StateConflict
 from Crypto.Protocol.KDF import HKDF
 from Crypto.Hash import SHA256
+
+# eth_getLogs error from a node that hasn't seen the requested head block yet (geth wording)
+HEAD_LAG_MESSAGE = 'block range extends beyond current head block'
 
 class BlockchainManager:
     # OffBalance.Status values returned by getDeadlines.
@@ -109,10 +112,20 @@ class BlockchainManager:
         if start > end:
             return []
 
+        # A load-balanced RPC (e.g. a public Sepolia endpoint) can report a head from one node and
+        # answer the next request from another that is a block behind. Treat that as "no new blocks
+        # yet" and retry on the next poll, without recording a missing block as an anchor.
         anchor = self._block_hash(end) if self.state is not None else None
+        if self.state is not None and anchor is None:
+            return []
         events = []
-        for event in self.event_types:
-            events.extend(self.contract.getEventLogs(event, start, end))
+        try:
+            for event in self.event_types:
+                events.extend(self.contract.getEventLogs(event, start, end))
+        except Web3RPCError as error:
+            if HEAD_LAG_MESSAGE not in str(error):
+                raise
+            return []
         events.sort(key=lambda event: (event.block_number, getattr(event, 'transaction_index', 0),
                                        getattr(event, 'log_index', 0)))
         if self.state is None:

@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 import requests
 from web3 import Web3
+from web3.exceptions import Web3RPCError
 from eth_abi import encode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -139,6 +140,25 @@ class BlockchainManagerTests(unittest.TestCase):
         self.w3.eth.block_number = 13
         self.manager.pollEvents()
         self.assertEqual({(c.args[1], c.args[2]) for c in self.contract.getEventLogs.call_args_list}, {(13, 13)})
+
+    def test_a_node_behind_the_reported_head_is_retried_not_skipped(self):
+        # load-balanced public RPCs: the head comes from one node, getLogs from one a block behind
+        self.w3.eth.block_number = 12
+        self.contract.getEventLogs.side_effect = Web3RPCError(
+            "{'code': -32602, 'message': 'block range extends beyond current head block: requested 12, head 11'}")
+        self.assertEqual(self.manager.pollEvents(), [])
+
+        self.contract.getEventLogs.side_effect = None
+        self.contract.getEventLogs.reset_mock()
+        self.manager.pollEvents()
+        self.assertEqual({(c.args[1], c.args[2]) for c in self.contract.getEventLogs.call_args_list}, {(10, 12)},
+                         'the same range is scanned again, so no event is lost')
+
+    def test_other_rpc_errors_still_surface(self):
+        self.w3.eth.block_number = 12
+        self.contract.getEventLogs.side_effect = Web3RPCError('rate limited')
+        with self.assertRaises(Web3RPCError):
+            self.manager.pollEvents()
 
     def test_one_jobs_events_fetched_in_one_range_come_out_in_lifecycle_order(self):
         # the client polls by event type, so a lagging client gets a batch; for one job, the type
