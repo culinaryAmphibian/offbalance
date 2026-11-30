@@ -159,16 +159,55 @@ test("'not ended' reverts reschedule from fresh chain time", async () => {
 	assert.deepEqual(orchestrator.scheduled, []);
 });
 
-test("'Not in phase' reverts mean someone else advanced the job: no retry", async () => {
+test("'Not in phase' re-reads the job: one that someone else finished is left alone", async () => {
 	const { orchestrator, state, fire, live } = setup();
 	orchestrator.onEvent(event("COMMIT_PHASE_START"));
 	await orchestrator.idle();
 	state.failures.push("Not in commit phase");
 	fire();
 	await orchestrator.idle();
+	state.status = 7; // PAID: nothing left to drive
+	fire(); // the re-read
+	await orchestrator.idle();
 	assert.equal(live().length, 0);
 	assert.deepEqual(orchestrator.scheduled, []);
 	assert.equal(state.calls.length, 1);
+});
+
+test("'Not in phase' from a node a block behind is retried, so the job still settles", async () => {
+	// Sepolia via a load-balanced RPC: endDeliveryPhase simulated on a node that hadn't seen
+	// DELIVERY_PHASE_START. The job must not be abandoned in DELIVERY.
+	const { orchestrator, state, fire } = setup();
+	state.status = 6;
+	state.deadlines = { pendingDeadline: 0n, commitDeadline: 0n, revealDeadline: 0n, deliveryDeadline: state.now + 30n };
+	orchestrator.onEvent(event("DELIVERY_PHASE_START"));
+	await orchestrator.idle();
+	state.failures.push("Not in delivery phase");
+	assert.equal(fire(), 31_000);
+	await orchestrator.idle();
+	state.now += 60n;
+	fire(); // re-read: still in DELIVERY, deadline passed
+	await orchestrator.idle();
+	fire();
+	await orchestrator.idle();
+	assert.deepEqual(state.calls, [["endDeliveryPhase", 7], ["endDeliveryPhase", 7]]);
+	assert.deepEqual(orchestrator.scheduled, []);
+});
+
+test("a phase whose deadline the node can't see yet waits instead of firing early", async () => {
+	const { orchestrator, state, fire } = setup();
+	state.status = 4; // the answering node is still in REVEAL
+	state.deadlines = { pendingDeadline: 0n, commitDeadline: 0n, revealDeadline: 0n, deliveryDeadline: 0n };
+	orchestrator.onEvent(event("DELIVERY_PHASE_START"));
+	await orchestrator.idle();
+	assert.deepEqual(state.calls, [], "nothing is sent on stale state");
+	state.status = 6;
+	state.deadlines = { ...state.deadlines, deliveryDeadline: state.now + 30n };
+	assert.equal(fire(), 1_000, "checks again after a short backoff");
+	await orchestrator.idle();
+	assert.equal(fire(), 31_000, "then waits out the real deadline");
+	await orchestrator.idle();
+	assert.deepEqual(state.calls, [["endDeliveryPhase", 7]]);
 });
 
 test("other failures back off exponentially until the call succeeds", async () => {

@@ -163,6 +163,13 @@ export class Orchestrator {
 				await this.run(jobId, step, generation, failures);
 				return;
 			}
+			if (expected !== undefined && snapshot[step.deadline] === 0n) {
+				// The event says this phase started, but the node that answered hasn't seen it yet
+				// (a load-balanced RPC a block behind). Running now would act on stale state.
+				this.log.log(`Job ${jobId}: ${step.call} deadline not visible yet; checking again`);
+				this.wait(jobId, generation, backoff(failures), () => this.schedule(jobId, expected, generation, failures + 1));
+				return;
+			}
 			// The contract checks block.timestamp > deadline. Bound long timers to Node's limit.
 			const remaining = snapshot[step.deadline] - now + 1n;
 			const ms = Math.min(2 ** 31 - 1, Math.max(0, Number(remaining) * 1000));
@@ -188,8 +195,11 @@ export class Orchestrator {
 				// chain time hasn't passed the deadline yet; look again from fresh chain time
 				await this.schedule(jobId, step, generation, failures);
 			} else if (/Not in .* phase/i.test(reason)) {
-				this.log.log(`Job ${jobId}: ${step.call} skipped, the job already moved on`);
-				if (this.current(jobId, generation)) this.pending.delete(jobId);
+				// Either someone else advanced the job, or the node that simulated the call is a block
+				// behind. Re-read the job's status and drive whatever phase it is really in: a finished
+				// job is then left alone, and a phase event for a newer step supersedes this generation.
+				this.log.log(`Job ${jobId}: ${step.call} not applicable (${reason}); re-reading the job's phase`);
+				this.wait(jobId, generation, backoff(failures), () => this.schedule(jobId, undefined, generation, failures + 1));
 			} else {
 				this.log.warn(`Job ${jobId}: ${step.call} failed (${reason}); retrying`);
 				this.wait(jobId, generation, backoff(failures), () => this.run(jobId, step, generation, failures + 1));
