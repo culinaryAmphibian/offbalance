@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { connectDB, disconnectDB } from "./db.ts";
 import {
-	AccountModel, AuthTokenModel, CounterModel, hashToken, JobModel, TutorialModel,
+	AccountModel, AuthTokenModel, CounterModel, ensureDefaultTutorial, hashToken, JobModel,
 } from "./models/index.ts";
 
 const env = Object.fromEntries(
@@ -80,16 +80,6 @@ if (process.argv.includes("--fixtures")) {
 	console.log("fixture job 1 -> provider 1");
 }
 
-if (!(await TutorialModel.exists({}))) {
-	await TutorialModel.create({
-		text: [
-			"1. Install Docker and the OffBalance provider client (client/ in the repo).",
-			"2. Sign in on the website with your wallet; your session token is your API key.",
-			"3. Run the client: it benchmarks your machine and reports the scores.",
-			"4. Set your hourly price on the website. You'll be matched to jobs your machine meets.",
-		].join("\n"),
-	});
-	console.log("tutorial");
-}
+if (await ensureDefaultTutorial()) console.log("tutorial");
 
 await disconnectDB();

@@ -10,10 +10,13 @@ import { Orchestrator } from './services/orchestrator.ts';
 import { unfinishedPhaseJobIds } from './services/phase-recovery.ts';
 import { createHttpsServer, httpsOptions } from './https.ts';
 import { createResultStore } from './storage/results.ts';
+import { ensureDefaultTutorial } from './models/index.ts';
 
 const tlsOptions = await httpsOptions();
 const results = createResultStore();
 await connectDB(config.mongodbUri);
+// the provider tutorial is app content, so a fresh production database gets it without seeding
+await ensureDefaultTutorial();
 const chain = await Chain.connect();
 const matcher = new Matcher(chain);
 // the server calls the contract's deadline-gated phase transitions
