@@ -67,4 +67,11 @@ export default defineConfig({
       accounts: [configVariable("SEPOLIA_PRIVATE_KEY")],
     },
   },
+  // `npx hardhat verify --network sepolia <address>` publishes the source on Etherscan.
+  // Wallet security scanners treat unverified contracts that move ETH as suspicious.
+  verify: {
+    etherscan: {
+      apiKey: configVariable("ETHERSCAN_API_KEY"),
+    },
+  },
 });
