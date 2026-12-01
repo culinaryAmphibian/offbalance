@@ -29,7 +29,7 @@ for bin in qemu-system-x86_64 qemu-img cloud-localds curl tar base64; do
 done
 [[ -f "$CLIENT_DIR/requirements.txt" ]] || { echo "requirements.txt not found in $CLIENT_DIR" >&2; exit 1; }
 [[ -f "$CLIENT_DIR/main.py" ]] || { echo "main.py not found in $CLIENT_DIR" >&2; exit 1; }
-[[ -f "$SSH_PUBKEY_FILE" ]] || { echo "SSH public key not found: $SSH_PUBKEY_FILE" >&2; exit 1; }
+[[ -f "$SSH_PUBKEY_FILE" ]] || { echo "SSH public key not found: $SSH_PUBKEY_FILE" >&2; sudo ssh-keygen -t ed25519 -C "me@offbalance-iota.vercel.app"; }
 [[ -z "$CERT_FILE" || -f "$CERT_FILE" ]] || { echo "CERT_FILE not found: $CERT_FILE" >&2; exit 1; }
 
 mkdir -p "$WORKDIR_VM"
@@ -89,6 +89,12 @@ packages:
   - python3
   - python3-venv
   - python3-pip
+  - docker.io
+  - docker-compose
+  - docker-compose-v2
+  - docker-doc
+  - docker-buildx
+  - podman-docker
 
 write_files:
   - path: /opt/app.tar.gz
@@ -140,6 +146,7 @@ ${CERT_BLOCK}
 runcmd:
   - [ bash, -c, "echo '${SERVER_IP} server' >> /etc/hosts" ]
   - [ bash, -c, "echo '${BLOCKCHAIN_IP} blockchain' >> /etc/hosts" ]
+  - [ bash, -c, "sudo systemctl start docker" ]
   - [ /usr/local/bin/setup-client.sh ]
   - [ systemctl, daemon-reload ]
   - [ systemctl, enable, --now, offbalance-client.service ]

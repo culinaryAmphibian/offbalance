@@ -43,6 +43,18 @@ Sepolia testnet. Docker and Python 3 are required.
 
 ---
 
+## Running the client in the VM
+on debian systems, assuming pwd is client:
+```bash
+sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils
+sudo ./build-vm.sh
+sudo -s
+ssh -p 2222 ubuntu@localhost -i ~/.ssh/id_ed25519
+cd /app/client
+./venv/bin/python3 main.py --sepolia
+```
+copy credentials from the provider tab on the website (https://offbalance-iota.vercel.app/)
+
 ## Hardware profile
 
 On startup `BenchmarkManager` (in [`benchmark/`](benchmark/)) reports the machine to `POST /scores` as specs plus benchmarks in real units. It takes about 6 seconds, plus the GPU benchmark if there is a GPU. It measures what this process can use, so inside a VM or a CPU-pinned container it reports that allocation, not the host's.
