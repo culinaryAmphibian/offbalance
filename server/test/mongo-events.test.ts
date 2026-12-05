@@ -15,11 +15,15 @@ const wallet = () => `0x${randomBytes(20).toString("hex")}`;
 const hash = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
 let nextJobId = 100;
 
-async function fixture(selfProvider = false) {
+async function fixture(selfProvider = false, quoted = false) {
 	const owner = await AccountModel.create({ walletIds: [wallet()] });
 	const provider = selfProvider ? owner : await AccountModel.create({ walletIds: [wallet()] });
 	const job = await JobModel.create({
 		onChainJobId: nextJobId++, owner: owner._id, providers: [provider._id],
+		...(quoted ? {
+			quoteId: hash(nextJobId), contractJobId: nextJobId + 300,
+			assignedRates: [{ provider: provider._id, wallet: provider.walletIds[0], hourlyRate: "1.5", bookedCharge: "0.025" }],
+		} : {}),
 		status: JobStatus.AWAITING_DELIVERY,
 		dockerImageDigest: `example/job@sha256:${"a".repeat(64)}`,
 		maxPrice: "3", runningPrice: "2.75", minNodesToRunOn: 1, minNodesToAgree: 1, timeWindow: 60,
@@ -30,7 +34,7 @@ async function fixture(selfProvider = false) {
 		busyJobId: String(job.onChainJobId), lastHeartbeat: Date.now() });
 	const event = (name: string, id = `${job.onChainJobId}:${name}`): ChainEvent & { id: string } => ({
 		id, name, blockNumber: 1n,
-		args: { jobId: BigInt(job.onChainJobId), provider: provider.walletIds[0] },
+		args: { jobId: BigInt(job.contractJobId ?? job.onChainJobId), provider: provider.walletIds[0] },
 	});
 	return { owner, provider, job, matcher, event };
 }
@@ -46,6 +50,16 @@ test("Mongo chain event effects survive replay and partial failures", { skip: !u
 	try {
 		await mongoose.syncIndexes();
 
+		await t.test("session-key events carry no jobId and are skipped, not treated as errors", async () => {
+			const f = await fixture();
+			for (const name of ["SESSION_KEY_REGISTERED", "SESSION_KEY_REVOKED"]) {
+				// a throw here would stall the chain monitor on this block forever
+				await handleChainEvent({ id: `sk:${name}`, name, blockNumber: 1n,
+					args: { owner: f.provider.walletIds[0], sessionKey: wallet(), expiresAt: 1n } }, f.matcher);
+			}
+			assert.equal((await JobModel.findById(f.job._id).orFail()).status, JobStatus.AWAITING_DELIVERY);
+		});
+
 		await t.test("PAID records one payout per provider and DELIVERED marks the job settled", async () => {
 			const f = await fixture();
 			await handleChainEvent({ ...f.event("PAID"), args: { ...f.event("PAID").args, amount: 5_000_000_000_000_000n } }, f.matcher);
@@ -60,29 +74,18 @@ test("Mongo chain event effects survive replay and partial failures", { skip: !u
 			assert.equal((await JobModel.findById(f.job._id).orFail()).settledAt?.getTime(), settled.getTime());
 		});
 
-		await t.test("PAID replay only applies financial effects once; SLASHED changes nothing", async () => {
+		await t.test("PAID and SLASHED replay only apply financial and reputation effects once", async () => {
 			const f = await fixture();
 			await handleChainEvent(f.event("PAID"), f.matcher);
 			await handleChainEvent(f.event("PAID"), f.matcher);
 			assert.equal((await account(f.provider._id)).earned, "2.75");
+			assert.equal((await account(f.provider._id)).reputation, 1);
 			// PAID pays the provider; the buyer's charge comes with DELIVERED
 			assert.equal((await account(f.owner._id)).spent, "0");
 			await handleChainEvent(f.event("SLASHED"), f.matcher);
-			// reputation comes from REPUTATION_UPDATED only
-			assert.equal((await account(f.provider._id)).reputation, 0.5);
+			await handleChainEvent(f.event("SLASHED"), f.matcher);
+			assert.equal((await account(f.provider._id)).reputation, 0);
 			assert.equal(await ChainEventModel.countDocuments({ _id: { $in: [f.event("PAID").id, f.event("SLASHED").id] } }), 2);
-		});
-
-		await t.test("REPUTATION_UPDATED copies the contract's trust score, latest first, without a database job", async () => {
-			const f = await fixture();
-			const updated = (id: string, trustBps: bigint, jobId = BigInt(f.job.onChainJobId)) => ({ ...f.event("REPUTATION_UPDATED", id),
-				args: { jobId, provider: f.provider.walletIds[0], earned: 0n, strikes: 0n, trustBps } });
-			await handleChainEvent(updated("rep-1", 6_667n), f.matcher);
-			assert.equal((await account(f.provider._id)).reputation, 0.6667);
-			await handleChainEvent(updated("rep-2", 4_000n, 999_999n), f.matcher); // a job only on chain
-			assert.equal((await account(f.provider._id)).reputation, 0.4);
-			await handleChainEvent(updated("rep-1", 6_667n), f.matcher); // a replay is skipped
-			assert.equal((await account(f.provider._id)).reputation, 0.4);
 		});
 
 		await t.test("the buyer is charged the escrowed price exactly once, however many providers are paid", async () => {
@@ -97,6 +100,29 @@ test("Mongo chain event effects survive replay and partial failures", { skip: !u
 			assert.equal((await account(f.owner._id)).spent, "3"); // maxPrice, the escrow
 			assert.equal((await account(f.provider._id)).earned, "1.5");
 			assert.equal((await account(second._id)).earned, "1.5");
+		});
+
+		await t.test("replayed quoted settlement separates booked work and slash rewards and never bills twice", async () => {
+			const f = await fixture(false, true);
+			const work = 25_000_000_000_000_000n;
+			const reward = 3_000_000_000_000_000n;
+			const paid = f.event("PAID");
+			const slash = f.event("SLASH_REWARD");
+			const settled = f.event("WORK_SETTLED");
+			await handleChainEvent(f.event("DELIVERED"), f.matcher);
+			assert.equal((await account(f.owner._id)).spent, "0");
+			for (const suffix of ["first", "duplicate"]) {
+				await handleChainEvent({ ...paid, id: `${paid.id}:${suffix}`, args: { ...paid.args, amount: work } }, f.matcher);
+				await handleChainEvent({ ...slash, id: `${slash.id}:${suffix}`, args: { ...slash.args, amount: reward } }, f.matcher);
+				await handleChainEvent({ ...settled, id: `${settled.id}:${suffix}`, args: { ...settled.args, charged: work, refund: work } }, f.matcher);
+			}
+			assert.equal((await account(f.owner._id)).spent, "0.025");
+			assert.equal((await account(f.provider._id)).earned, "0.025");
+			assert.equal((await account(f.provider._id)).reputation, 1);
+			const job = await JobModel.findById(f.job._id).orFail();
+			assert.equal(job.status, JobStatus.PAYOUT);
+			assert.equal(job.buyerRefund?.toString(), "0.025");
+			assert.equal(job.payouts[0].slashReward?.toString(), "0.003");
 		});
 
 		await t.test("a failed buyer update leaves no processed receipt and retry never charges the buyer twice", async () => {
@@ -121,6 +147,7 @@ test("Mongo chain event effects survive replay and partial failures", { skip: !u
 			await handleChainEvent(f.event("DELIVERED"), f.matcher);
 			await handleChainEvent(f.event("DELIVERED"), f.matcher);
 			assert.equal((await account(f.provider._id)).earned, "2.75");
+			assert.equal((await account(f.provider._id)).reputation, 1);
 			assert.equal((await account(f.owner._id)).spent, "3");
 			assert.ok(await ChainEventModel.exists({ _id: f.event("DELIVERED").id }));
 		});
@@ -148,6 +175,7 @@ test("Mongo chain event effects survive replay and partial failures", { skip: !u
 			const result = await account(f.owner._id);
 			assert.equal(result.earned, "2.75");
 			assert.equal(result.spent, "3");
+			assert.equal(result.reputation, 1);
 		});
 
 		await t.test("actual job events still reject missing and invalid job IDs without recording completion", async () => {
@@ -240,7 +268,7 @@ test("Mongo chain event effects survive replay and partial failures", { skip: !u
 			assert.deepEqual(await store.load(), { blockNumber: 2, blockHash: hash(3) });
 			// the provider is credited the contract's wei payout, the buyer the escrowed price
 			assert.equal((await account(f.provider._id)).earned, "2.5");
-			assert.equal((await account(f.provider._id)).reputation, 0.5);
+			assert.equal((await account(f.provider._id)).reputation, 0);
 			assert.equal((await account(f.owner._id)).spent, "3");
 			assert.deepEqual((await account(f.owner._id)).completed, [String(f.job._id)]);
 			await monitor.stop();

@@ -60,6 +60,22 @@ class ServerManager():
         response = self._heartbeat_session.post(f"{self.base_url}/provider/heartbeat", timeout=15)
         response.raise_for_status()
 
+    # the wallet this API key was issued to, as recorded with the benchmark; None if the server
+    # doesn't expose it (e.g. the dev mock)
+    def get_hardware_address(self) -> str | None:
+        try:
+            res = self.request("GET", "/provider/hardware")
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code == 404:
+                return None
+            raise
+        hardware = res.json().get('hardware') or {}
+        return hardware.get('address')
+
+    def get_active_assignment(self) -> int | None:
+        assignment = self.request("GET", "/provider/assignment").json().get('assignment')
+        return int(assignment['id']) if assignment is not None else None
+
     def getDockerManifest(self, jobId):
         res = self.request("GET", f"/jobManifest/{jobId}")
         

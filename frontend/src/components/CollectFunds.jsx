@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { collectFunds } from '../chain';
-import { formatEth } from '../eth';
+import { ethParts, formatEthWithUnit } from '../eth';
 import { walletError } from '../wallet';
 
 // The contract keeps each provider's earnings plus returned stakes as credits;
@@ -10,8 +10,11 @@ export default function CollectFunds({ chain, onCollected }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState(false);
-  const active = useRef(true);
-  useEffect(() => () => { active.current = false; }, []);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
   if (chain.config && !chain.available) return null; // demo mode: no contract
   const { balances } = chain;
@@ -26,7 +29,7 @@ export default function CollectFunds({ chain, onCollected }) {
     try {
       const { wei } = await collectFunds(chain.config, window.ethereum);
       if (!active.current) return;
-      setNotice(`Collected ${formatEth(wei, 3, { wei: true })} ETH to your wallet.`);
+      setNotice(`Collected ${formatEthWithUnit(wei, 3, { wei: true })} to your wallet.`);
       chain.refresh();
       onCollected?.();
     } catch (problem) {
@@ -42,8 +45,8 @@ export default function CollectFunds({ chain, onCollected }) {
         <div>
           <h2 id="collect-heading">Available to collect</h2>
           <p className="collect-amount">
-            {balances ? formatEth(balances.credits, 3, { wei: true }) : '—'}
-            <span className="unit">ETH</span>
+            {balances ? ethParts(balances.credits, 3, { wei: true })[0] : '—'}
+            <span className="unit">{balances ? ethParts(balances.credits, 3, { wei: true })[1] : 'ETH'}</span>
           </p>
           <p className="muted form-note">Earnings plus stakes returned from settled jobs. Sent straight to your connected wallet.</p>
         </div>
@@ -53,7 +56,7 @@ export default function CollectFunds({ chain, onCollected }) {
       </div>
       {mismatch && (
         <p className="notice" role="status">
-          Earnings are paid to your provider client's address {balances.account}. Connect that wallet to collect them.
+          Earnings are paid to {balances.account}, the wallet your provider client's session key acts for. Switch your wallet to it to collect them.
         </p>
       )}
       {(error || chain.error) && <p className="notice error" role="alert">{error || chain.error}</p>}

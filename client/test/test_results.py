@@ -22,6 +22,7 @@ from blockchain.BlockchainManager import BlockchainManager
 from blockchain.BlockchainEvent import BlockchainEvent
 from blockchain.EventData import CommitPhaseStartEvent, DeliveryPhaseStartEvent, RevealPhaseStartEvent, event_class_factory
 from server.ServerManager import ServerManager
+from Credentials import Credentials, parse_session_key
 
 
 class ArchiveTests(unittest.TestCase):
@@ -109,18 +110,18 @@ class CommitEventTests(unittest.TestCase):
         self.w3 = Mock()
         self.w3.eth.block_number = 12
         self.w3.eth.get_block.side_effect = lambda block: {'timestamp': 100 if block == 12 else 125}
-        self.blockchain = BlockchainManager(self.w3, Mock(), SimpleNamespace(address='provider'), b's' * 32)
+        creds = Credentials('api-key', parse_session_key('0x' + '11' * 32), owner='provider')
+        self.blockchain = BlockchainManager(self.w3, Mock(), creds)
         self.runner, self.server = Mock(), Mock()
-        self.runner.currentJobId = 7
-        self.runner.currentManifest = {'timeout_s': 60}
+        self.runner.manifests = {7: {'timeout_s': 60}}
         self.client = ProviderClient(Mock(), self.blockchain, self.server, self.runner)
 
-    def test_milestone4_commit_event_has_no_deadline_and_old_mock_duration_is_preserved(self):
-        for args, expected in (({'jobId': 7}, None), ({'jobId': 7, 'deadline': 60}, 60)):
+    def test_commit_event_carries_the_absolute_commit_deadline(self):
+        for args, expected in (({'jobId': 7}, None), ({'jobId': 7, 'deadline': 160}, 160)):
             with self.subTest(args=args):
                 event = event_class_factory({'blockNumber': 12, 'event': 'COMMIT_PHASE_START', 'args': args})
                 self.assertIsInstance(event, CommitPhaseStartEvent)
-                self.assertEqual((event.jobId, event.block_number, event.deadline), (7, 12, expected))
+                self.assertEqual((event.jobId, event.block_number, event.commit_deadline), (7, 12, expected))
 
     def test_milestone4_event_uses_remaining_chain_time_for_the_assigned_manifest(self):
         event = event_class_factory({'blockNumber': 12, 'event': 'COMMIT_PHASE_START', 'args': {'jobId': 7}})
@@ -132,10 +133,11 @@ class CommitEventTests(unittest.TestCase):
         self.server.report_error.assert_not_called()
 
     def test_unassigned_commit_event_never_reads_the_execution_window(self):
-        event = event_class_factory({'blockNumber': 12, 'event': 'COMMIT_PHASE_START', 'args': {'jobId': 8}})
-        with patch('ProviderClient.threading.Thread') as worker:
-            self.client._handle_event(event)
-            worker.assert_not_called()
+        for args in ({'jobId': 8}, {'jobId': 8, 'deadline': 160}):
+            event = event_class_factory({'blockNumber': 12, 'event': 'COMMIT_PHASE_START', 'args': args})
+            with patch('ProviderClient.threading.Thread') as worker:
+                self.client._handle_event(event)
+                worker.assert_not_called()
         self.w3.eth.get_block.assert_not_called()
 
     def test_expired_window_skips_execution_and_reports_a_clear_error(self):
@@ -146,15 +148,16 @@ class CommitEventTests(unittest.TestCase):
         self.server.report_error.assert_called_once_with(7, 'The commit execution window has expired; execution was skipped.')
         self.assertNotIn(7, self.client._running_jobs)
 
-    def test_old_mock_duration_does_not_require_current_chain_reads(self):
-        event = event_class_factory({'blockNumber': 12, 'event': 'COMMIT_PHASE_START', 'args': {'jobId': 7, 'deadline': 60}})
+    def test_commit_deadline_runs_until_shortly_before_it_in_chain_time(self):
+        # chain time is 125 (latest block); the commitment must land by 160
+        event = event_class_factory({'blockNumber': 12, 'event': 'COMMIT_PHASE_START', 'args': {'jobId': 7, 'deadline': 160}})
         with patch('ProviderClient.threading.Thread') as worker:
             self.client._handle_event(event)
-            worker.assert_called_once_with(target=self.client._runAndCommit, args=(7, 60), daemon=True)
-        self.w3.eth.get_block.assert_not_called()
+            worker.assert_called_once_with(target=self.client._runAndCommit, args=(7, 33), daemon=True)
+        self.assertEqual([call.args[0] for call in self.w3.eth.get_block.call_args_list], ['latest'])
 
     def test_invalid_manifest_timeout_is_reported_before_any_block_read(self):
-        self.runner.currentManifest['timeout_s'] = 0
+        self.runner.manifests[7]['timeout_s'] = 0
         with patch('ProviderClient.threading.Thread') as worker, contextlib.redirect_stderr(io.StringIO()):
             self.client.handleCommitPhaseStart(7, block_number=12)
             worker.assert_not_called()

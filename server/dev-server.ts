@@ -52,14 +52,12 @@ function requireToken(req: Request, res: Response, next: NextFunction) {
 	next();
 }
 
-// read on every request so a redeploy is picked up without restarting
-function contractAddress(): string {
-	return JSON.parse(readFileSync(DEPLOYMENT_FILE, "utf8")).address;
-}
-
+// the deployment file is read on every request so a redeploy is picked up without restarting
 app.get("/contract_address", requireToken, (_req: Request, res: Response) => {
 	try {
-		res.json({ address: contractAddress() });
+		// abi + chainId, like the real server, so a client needs no deployment file
+		const { address, abi, chainId } = JSON.parse(readFileSync(DEPLOYMENT_FILE, "utf8"));
+		res.json({ address, abi, chainId });
 	} catch (e) {
 		res.status(503).json({
 			error: `can't read ${DEPLOYMENT_FILE}; run \`npm run dev\` in blockchain/`,

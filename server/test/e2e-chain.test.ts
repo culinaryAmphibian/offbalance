@@ -3,8 +3,9 @@
 // this test; every phase transition must come from the server's orchestrator alone.
 //
 // Two jobs run side by side through the real (demo-sized) windows, so this takes about a minute:
-//   job A: p1 and p2 agree, p3 disagrees -> PAID, p3 slashed and struck
-//   job B: all three disagree           -> NO_QUORUM, buyer and every stake refunded
+//   job A: p1 and p2 agree, p3 disagrees -> PAID, p3's stake slashed to the winners
+//   job B: all three disagree           -> NO_QUORUM, the buyer and every staker refunded
+// Providers stake after assignment; the server finalizes staking as soon as all three have.
 //
 // Needs MONGODB_URI and the blockchain/ project installed; skipped without MONGODB_URI.
 import test from "node:test";
@@ -14,6 +15,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import {
 	createPublicClient, createWalletClient, encodeAbiParameters, http, keccak256, nonceManager,
 	parseEther, toHex, type Abi, type Address, type Hex,
@@ -27,7 +29,7 @@ const PORT = Number(process.env.E2E_CHAIN_PORT ?? 8546);
 const RPC_URL = `http://127.0.0.1:${PORT}`;
 
 // Status enum indices in OffBalance.sol
-const REVEAL = 3, DELIVERING = 5, PAID = 7, NO_QUORUM = 9;
+const COMMIT = 3, REVEAL = 4, DELIVERING = 6, PAID = 8, NO_QUORUM = 10;
 // long enough for both jobs' commitments to land before the commit deadline
 const EXECUTION_TIME = 10;
 
@@ -74,6 +76,7 @@ test("the server alone drives jobs from commit to payout and to no-quorum", { sk
 		});
 		const deployer = wallet(env.SERVER_PRIVATE_KEY);
 		const buyer = wallet(env.BUYER_PRIVATE_KEY);
+		const linkedBuyer = wallet(env.PROVIDER_4_PRIVATE_KEY);
 		const providers = [1, 2, 3].map(n => wallet(env[`PROVIDER_${n}_PRIVATE_KEY`]));
 		const [p1, p2, p3] = providers.map(p => p.account!.address);
 
@@ -92,6 +95,8 @@ test("the server alone drives jobs from commit to payout and to no-quorum", { sk
 		const { handleChainEvent } = await import("../services/events.ts");
 		const { Matcher } = await import("../services/matcher.ts");
 		const { Orchestrator } = await import("../services/orchestrator.ts");
+		const { createApp } = await import("../app.ts");
+		const { Builder } = await import("../services/builder.ts");
 
 		await mongoose.connect(uri!, { dbName: `offbalance_e2e_test_${randomUUID().replaceAll("-", "")}` });
 		await mongoose.syncIndexes();
@@ -105,10 +110,25 @@ test("the server alone drives jobs from commit to payout and to no-quorum", { sk
 			await handleChainEvent(event, matcher);
 			orchestrator.onEvent(event);
 		});
-		stopServer = async () => { await orchestrator.stop(); await chain.stop(); };
+		const dashboardServer = createApp({ chain, matcher, builder: new Builder() }, { log: false }).listen(0, "127.0.0.1");
+		stopServer = async () => { dashboardServer.close(); await orchestrator.stop(); await chain.stop(); };
+		await once(dashboardServer, "listening");
+		const base = `http://127.0.0.1:${(dashboardServer.address() as { port: number }).port}`;
 
-		const owner = await AccountModel.create({ walletIds: [buyer.account!.address.toLowerCase()] });
+		const owner = await AccountModel.create({ walletIds: [buyer.account!.address, linkedBuyer.account!.address] });
 		for (const p of [p1, p2, p3]) await AccountModel.create({ walletIds: [p.toLowerCase()] });
+		const { message } = await fetch(`${base}/auth/nonce?wallet=${buyer.account!.address}`).then(res => res.json());
+		const auth = await fetch(`${base}/auth`, {
+			method: "POST", headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ wallet: buyer.account!.address, signature: await buyer.account!.signMessage({ message }) }),
+		});
+		assert.equal(auth.status, 201);
+		const { token } = await auth.json();
+		async function dashboardEscrow() {
+			const res = await fetch(`${base}/account/me/dashboard`, { headers: { Authorization: `Bearer ${token}` } });
+			assert.equal(res.status, 200);
+			return (await res.json()).buyer.currentEscrowed;
+		}
 
 		const read = <T>(functionName: string, args: unknown[]) => rpc.readContract({ address, abi, functionName, args }) as Promise<T>;
 		const send = async (who: ReturnType<typeof wallet>, functionName: string, args: unknown[], value = 0n) => {
@@ -116,27 +136,33 @@ test("the server alone drives jobs from commit to payout and to no-quorum", { sk
 			assert.equal((await rpc.waitForTransactionReceipt({ hash })).status, "success", functionName);
 		};
 		const status = async (jobId: number) => (await read<readonly [number, ...bigint[]]>("getDeadlines", [BigInt(jobId)]))[0];
-		const stakes = new Map<string, bigint>();
+		const requiredStake = async (jobId: number, provider: Address) =>
+			(await read<readonly [Hex, Hex, boolean, boolean, bigint, bigint]>("getProviderCommitment", [BigInt(jobId), provider]))[4];
 
-		// The server records the job, the buyer submits it (the contract numbers jobs 1, 2, ...)
-		// and the server assigns providers, each staking what the contract asks of it.
-		async function submit(jobId: number, price: bigint) {
-			await JobModel.create({
+		// The server records the job and the buyer submits it (the contract numbers jobs 1, 2, ...);
+		// k = 2 matching results out of quorum = 3 providers.
+		function save(jobId: number) {
+			return JobModel.create({
 				onChainJobId: jobId, owner: owner._id, dockerImageDigest: `example/job@sha256:${"a".repeat(64)}`,
 				maxPrice: "1", runningPrice: "1", minNodesToRunOn: 3, minNodesToAgree: 2, timeWindow: EXECUTION_TIME,
 			});
-			// the contract's k (matching answers) is 2 and its quorum (providers assigned) is 3
+		}
+		async function submit(jobId: number, price: bigint) {
+			await save(jobId);
 			await send(buyer, "submitJob", [price, 2n, 3n, BigInt(EXECUTION_TIME), "example/job"], price);
 			await chain!.assignProviders(jobId, [p1, p2, p3]);
-			for (const p of [p1, p2, p3]) stakes.set(`${jobId}:${p}`, await read<bigint>("stakeFor", [BigInt(jobId), p]));
 		}
 
-		// Providers commit, then reveal once the server opens the reveal phase.
+		// Providers stake what the contract fixed at assignment, commit once the server closes
+		// staking, then reveal once the server opens the reveal phase.
 		async function runJob(jobId: number, outputs: Hex[]) {
+			for (const [i, provider] of providers.entries()) {
+				await send(provider, "submitStake", [BigInt(jobId)], await requiredStake(jobId, [p1, p2, p3][i]));
+			}
+			await until(`job ${jobId} commit phase`, async () => await status(jobId) === COMMIT);
 			const salts = outputs.map((_, i) => toHex(jobId * 10 + i, { size: 32 }));
 			for (const [i, provider] of providers.entries()) {
-				const value = stakes.get(`${jobId}:${provider.account!.address}`)!;
-				await send(provider, "submitCommitment", [BigInt(jobId), commitment(outputs[i], salts[i])], value);
+				await send(provider, "submitCommitment", [BigInt(jobId), commitment(outputs[i], salts[i])]);
 			}
 			await until(`job ${jobId} reveal phase`, async () => await status(jobId) === REVEAL);
 			for (const [i, provider] of providers.entries()) {
@@ -152,46 +178,53 @@ test("the server alone drives jobs from commit to payout and to no-quorum", { sk
 
 		const priceA = parseEther("1");
 		const priceB = parseEther("0.3");
-		const same = keccak256(toHex("result"));
+		await save(99); // a saved job with no contract deposit
+		assert.equal(await dashboardEscrow(), "0");
+		// both assigned before either settles, so every stake is a new provider's
 		await submit(1, priceA);
 		await submit(2, priceB);
-		// new providers: everyone stakes the base, 10% of a third of the price
-		for (const p of [p1, p2, p3]) assert.equal(stakes.get(`1:${p}`), priceA / 30n);
+		await save(3);
+		await send(linkedBuyer, "submitJob", [1n, 2n, 3n, BigInt(EXECUTION_TIME), "example/job"], 1n);
+		assert.equal(await dashboardEscrow(), "1.300000000000000001");
+		await send(linkedBuyer, "cancelJob", [3n]);
+		assert.equal(await dashboardEscrow(), "1.3");
+		const stake = await requiredStake(1, p1);
+		assert.equal(stake, 6n * await read<bigint>("STAKE", []));
+
+		const same = keccak256(toHex("result"));
 		const [endA, endB] = await Promise.all([
 			runJob(1, [same, same, keccak256(toHex("other"))]),
 			runJob(2, [keccak256(toHex("a")), keccak256(toHex("b")), keccak256(toHex("c"))]),
 		]);
 		assert.equal(endA, DELIVERING);
 		assert.equal(endB, NO_QUORUM);
+		assert.equal(await status(1), PAID);
 		assert.equal(await status(2), NO_QUORUM);
+		assert.equal(await dashboardEscrow(), "0");
 
-		// job A: p1 and p2 split the price and get their stakes back; p3's stake stays in the contract
-		// job B: no quorum, the buyer and every provider get their money back
-		const stakeA = priceA / 30n, stakeB = priceB / 30n;
+		// job A: price + p3's slashed stake split between p1 and p2 (p1 takes the rounding dust),
+		//        who also get their own stakes back
+		// job B: no quorum, so the buyer gets the price back and every provider its stake
+		const pool = priceA + stake, share = pool / 2n, dust = pool - share * 2n;
 		const credits = await Promise.all([buyer.account!.address, p1, p2, p3].map(a => read<bigint>("credits", [a])));
-		assert.deepEqual(credits, [priceB, priceA / 2n + stakeA + stakeB, priceA / 2n + stakeA + stakeB, stakeB]);
-
-		// reputation: p1 and p2 earned their payouts; p3's rejected answer is a strike of 3x its share
-		const record = (p: Address) => read<readonly [bigint, bigint]>("reputation", [p]);
-		assert.deepEqual(await record(p1), [priceA / 2n, 0n]);
-		assert.deepEqual(await record(p3), [0n, priceA]);
-		const [, , trustP1] = await read<readonly bigint[]>("reputationOf", [p1]);
+		assert.deepEqual(credits, [priceB, share + dust + stake + stake, share + stake + stake, stake]);
+		for (const p of [p1, p2, p3]) assert.equal(await read<bigint>("lockedStake", [p]), 0n);
 
 		// the database followed the chain
 		await until("database statuses", async () => {
 			const [a, b] = await Promise.all([1, 2].map(id => JobModel.findOne({ onChainJobId: id }).orFail()));
 			return a.status === JobStatus.PAYOUT && b.status === JobStatus.NO_QUORUM;
 		}, 10_000);
-		await until("database reputation", async () => {
-			const p = await AccountModel.findOne({ walletIds: p1.toLowerCase() }).orFail();
-			return p.reputation === Number(trustP1) / 10_000;
-		}, 10_000);
+
+		const exited = once(node, "exit");
+		process.kill(-node.pid!, "SIGTERM");
+		await exited;
+		assert.equal(await dashboardEscrow(), null, "the dashboard stays available if the RPC is down");
 	} finally {
 		await stopServer().catch(() => {});
-		if (mongoose.connection.readyState === 1) {
-			await mongoose.connection.dropDatabase();
-			await mongoose.disconnect();
-		}
+		// Always disconnect, even if MongoDB went away mid-test: an open client's heartbeat timer keeps the process alive.
+		if (mongoose.connection.readyState === 1) await mongoose.connection.dropDatabase().catch(() => {});
+		await mongoose.disconnect().catch(() => {});
 		try { process.kill(-node.pid!, "SIGTERM"); } catch {}
 	}
 });

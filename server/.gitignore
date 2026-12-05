@@ -5,3 +5,7 @@ node_modules/
 !.env.r2.example
 .local/
 coverage/
+!.env.prod.example
+# secrets saved without the leading dot
+env.*
+*.local

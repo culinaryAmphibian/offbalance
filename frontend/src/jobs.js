@@ -21,6 +21,7 @@ export const timeLabel = (date) =>
 
 const phases = {
 	PENDING: ["pending", "Waiting for provider assignment."],
+	STAKING: ["pending", "Providers are assigned and depositing their stakes."],
 	PICKED_UP: ["pending", "Providers are accepting the assignment."],
 	RUNNING: ["running", "Providers are executing the container."],
 	COMMIT_PHASE: [
@@ -44,9 +45,10 @@ const phases = {
 		"verifying",
 		"Checking the output’s delivery receipt.",
 	],
+	// PAYOUT is the server's final status for a paid job (see server/models/JobStatus.ts).
 	PAYOUT: [
-		"verifying",
-		"Payment is being processed. Settlement is reported separately below.",
+		"completed",
+		"The job is complete and providers have been paid. Delivery and payment details are below.",
 	],
 	COMPLETED: [
 		"completed",
@@ -136,6 +138,9 @@ export function validateJob(values, usdPerEth = null) {
 		errors.window = "Enter an execution window of 1–10080 minutes.";
 	if (!errors.quorum && !errors.k && Number(values.quorum) > Number(values.k))
 		errors.quorum = "Agreement cannot exceed the provider count.";
+	// the contract requires a majority, so two different results can never both win (B6)
+	else if (!errors.quorum && !errors.k && 2 * Number(values.quorum) <= Number(values.k))
+		errors.quorum = "More than half of the providers must agree.";
 	return errors;
 }
 

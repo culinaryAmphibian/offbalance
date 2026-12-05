@@ -1,10 +1,13 @@
 import { decodeFunctionResult, encodeFunctionData, parseEther, toHex } from 'viem';
+import { escrowWei, formatEthDown, gasReserveWei } from './escrow.js';
 
 // submitJob(price, k, quorum, executionTime, dockerName) in OffBalance.sol.
 // The contract assigns the job id itself. The buyer escrows the price, so the call is payable.
 const submitAbi = [{ type: 'function', name: 'submitJob', stateMutability: 'payable',
   inputs: [...['price', 'k', 'quorum', 'executionTime'].map(name => ({ name, type: 'uint256' })),
-    { name: 'dockerName', type: 'string' }], outputs: [{ type: 'bool' }] }];
+    { name: 'dockerName', type: 'string' }], outputs: [{ type: 'uint256' }] }];
+const quotedSubmitAbi = [{ ...submitAbi[0], name: 'submitQuotedJob',
+  inputs: [{ name: 'quoteId', type: 'bytes32' }, { name: 'maxHourlyRate', type: 'uint256' }, ...submitAbi[0].inputs.slice(1)] }];
 
 export async function submitStoredJob(job, config, provider = globalThis.window?.ethereum, { signal } = {}) {
   signal?.throwIfAborted();
@@ -28,17 +31,31 @@ export async function submitStoredJob(job, config, provider = globalThis.window?
   const actual = await provider.request({ method: 'eth_chainId' });
   signal?.throwIfAborted();
   if (BigInt(actual) !== BigInt(chainId)) throw new Error(`Switch your wallet to chain ${chainId} before submitting.`);
-  const price = parseEther(String(job.maxPrice));
-  // The names are swapped on chain: the contract's `quorum` is how many providers get
-  // assigned (our job.k), and its `k` is how many matching results settle the job (our job.quorum).
-  const data = encodeFunctionData({ abi: submitAbi, functionName: 'submitJob',
-    args: [price, BigInt(job.quorum), BigInt(job.k), BigInt(job.window), job.dockerImage] });
+  const cap = parseEther(String(job.maxPrice));
+  const quoted = job.quoteId != null;
+  const providerCount = BigInt(job.k);
+  const window = BigInt(job.window);
+  const escrow = quoted ? parseEther(String(job.totalEscrow)) : cap;
+  if (quoted && (!/^0x[\da-f]{64}$/i.test(job.quoteId) || escrow !== escrowWei(cap, window, providerCount))) {
+    throw new Error('The saved escrow does not match the hourly cap and execution window.');
+  }
+  // Refuse before the wallet prompt: the escrow is the most the job can cost, so it must be in the wallet.
+  const funds = await walletFunds(provider, wallet, signal);
+  if (funds.balanceWei < escrow + funds.reserveWei) {
+    throw new Error(`This job escrows ${formatEthDown(escrow)} ETH and its submission needs about ${formatEthDown(funds.reserveWei)} ETH of gas, `
+      + `but your wallet has ${formatEthDown(funds.balanceWei)} ETH. Add funds, or cancel it and save a cheaper job.`);
+  }
+  // The contract lists the agreement threshold before the provider count.
+  const terms = [BigInt(job.quorum), providerCount, window, job.dockerImage];
+  const data = quoted
+    ? encodeFunctionData({ abi: quotedSubmitAbi, functionName: 'submitQuotedJob', args: [job.quoteId, cap, ...terms] })
+    : encodeFunctionData({ abi: submitAbi, functionName: 'submitJob', args: [cap, ...terms] });
   const [current] = await provider.request({ method: 'eth_accounts' });
   signal?.throwIfAborted();
   const currentChain = await provider.request({ method: 'eth_chainId' });
   signal?.throwIfAborted();
   if (current?.toLowerCase() !== wallet.toLowerCase() || BigInt(currentChain) !== BigInt(chainId)) throw new Error('Your wallet changed. Sign in again.');
-  const hash = await provider.request({ method: 'eth_sendTransaction', params: [{ from: wallet, to: config.chain.address, data, value: toHex(price) }] });
+  const hash = await provider.request({ method: 'eth_sendTransaction', params: [{ from: wallet, to: config.chain.address, data, value: toHex(escrow) }] });
   if (!/^0x[\da-f]{64}$/i.test(hash ?? '')) throw new Error('The wallet returned an invalid transaction hash. Check your wallet before retrying.');
   return { hash };
 }
@@ -49,11 +66,6 @@ const creditsAbi = [
   { type: 'function', name: 'credits', stateMutability: 'view', inputs: [{ name: '', type: 'address' }], outputs: [{ type: 'uint256' }] },
   { type: 'function', name: 'withdraw', stateMutability: 'nonpayable', inputs: [], outputs: [] },
   { type: 'function', name: 'lockedStake', stateMutability: 'view', inputs: [{ name: '', type: 'address' }], outputs: [{ type: 'uint256' }] },
-  // trust is in basis points (5000 for a new provider); multiplierBps scales the base stake (10% of
-  // the provider's share of the price) on jobs priced at or below `earned`
-  { type: 'function', name: 'reputationOf', stateMutability: 'view', inputs: [{ name: 'provider', type: 'address' }],
-    outputs: [{ name: 'earned', type: 'uint256' }, { name: 'strikes', type: 'uint256' }, { name: 'trust', type: 'uint256' },
-      { name: 'multiplierBps', type: 'uint256' }] },
   { type: 'function', name: 'getProviderCommitment', stateMutability: 'view',
     inputs: [{ name: 'jobId', type: 'uint256' }, { name: 'provider', type: 'address' }],
     outputs: [{ name: 'commitmentHash', type: 'bytes32' }, { name: 'outputHash', type: 'bytes32' }, { name: 'revealed', type: 'bool' },
@@ -96,6 +108,25 @@ async function connectedWallet(provider, chainId, signal) {
   return wallet;
 }
 
+async function walletFunds(provider, wallet, signal) {
+  const [balance, gasPrice] = await Promise.all([
+    provider.request({ method: 'eth_getBalance', params: [wallet, 'latest'] }),
+    provider.request({ method: 'eth_gasPrice' }),
+  ]);
+  signal?.throwIfAborted();
+  return { balanceWei: BigInt(balance), reserveWei: gasReserveWei(BigInt(gasPrice)) };
+}
+
+/**
+ * The connected wallet's spendable ETH on the server's chain, and the gas to keep back for
+ * submitting a job. A job can only be saved when its maximum escrow fits in the difference.
+ */
+export async function readWalletFunds(config, provider = globalThis.window?.ethereum, { signal } = {}) {
+  const { chainId } = chainTarget(config);
+  const wallet = await connectedWallet(provider, chainId, signal);
+  return { wallet, ...await walletFunds(provider, wallet, signal) };
+}
+
 /** The connected wallet and its collectable balance in wei. */
 export async function readCredits(config, provider = globalThis.window?.ethereum, { signal } = {}) {
   const { address, chainId } = chainTarget(config);
@@ -107,18 +138,16 @@ export async function readCredits(config, provider = globalThis.window?.ethereum
 
 /**
  * On-chain balances of a provider (default: the connected wallet): `credits` is what it can
- * collect, `stake` what it has locked in unsettled jobs, both in wei. `reputation` is
- * { earned, strikes (wei), trustBps, multiplierBps }, or null on a contract without reputation.
+ * collect, `stake` what it has locked in unsettled jobs. Both in wei.
  */
 export async function readProviderBalances(config, provider = globalThis.window?.ethereum, { account, jobIds, signal } = {}) {
   const { address, chainId } = chainTarget(config);
   const wallet = await connectedWallet(provider, chainId, signal);
   const target = /^0x[\da-f]{40}$/i.test(account ?? '') ? account : wallet;
-  const [credits, locked, record] = await Promise.all([
+  const [credits, locked] = await Promise.all([
     readUint(provider, address, 'credits', target),
     // lockedStake is newer than credits/withdraw; an older deployment lacks it
     readUint(provider, address, 'lockedStake', target).catch(() => null),
-    readUint(provider, address, 'reputationOf', target).catch(() => null),
   ]);
   signal?.throwIfAborted();
   let stake = locked;
@@ -128,8 +157,7 @@ export async function readProviderBalances(config, provider = globalThis.window?
     stake = Array.isArray(ids) ? await stakeAcrossJobs(provider, address, target, ids.filter(id => /^\d+$/.test(String(id)))).catch(() => null) : null;
     signal?.throwIfAborted();
   }
-  const reputation = record && { earned: record[0], strikes: record[1], trustBps: record[2], multiplierBps: record[3] };
-  return { wallet, account: target, credits, stake, reputation };
+  return { wallet, account: target, credits, stake };
 }
 
 /** Withdraw the connected wallet's credits to that wallet; resolves once the transaction is mined. */
@@ -157,10 +185,11 @@ const cancelAbi = [{ type: 'function', name: 'cancelJob', stateMutability: 'nonp
 export async function cancelStoredJob(job, config, provider = globalThis.window?.ethereum, { signal, pollMs = 1000, maxPolls = 120 } = {}) {
   signal?.throwIfAborted();
   const { address, chainId } = chainTarget(config);
-  if (!job?.canCancel || !/^\d+$/.test(String(job.id))) throw new Error('This job can no longer be canceled.');
+  const jobId = job?.onChainJobId ?? job?.id;
+  if (!job?.canCancel || !/^\d+$/.test(String(jobId))) throw new Error('This job can no longer be canceled.');
   const wallet = await connectedWallet(provider, chainId, signal);
   if (job.submitWallet && wallet.toLowerCase() !== job.submitWallet.toLowerCase()) throw new Error('Connect the wallet that submitted this job.');
-  const data = encodeFunctionData({ abi: cancelAbi, functionName: 'cancelJob', args: [BigInt(job.id)] });
+  const data = encodeFunctionData({ abi: cancelAbi, functionName: 'cancelJob', args: [BigInt(jobId)] });
   // dry run first, so a revert (e.g. providers were just assigned) is reported before the wallet prompts
   await provider.request({ method: 'eth_call', params: [{ from: wallet, to: address, data }, 'latest'] });
   signal?.throwIfAborted();

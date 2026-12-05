@@ -9,6 +9,8 @@ import threading
 class FakeBlockchain:
     def __init__(self, addr):
         self.address = addr
+        self.owner = addr  # --dev style: the provider wallet signs for itself
+        self.stakes = []
         self._pending = []
         self.reveals = []
         self.commits = []
@@ -21,6 +23,9 @@ class FakeBlockchain:
         events, self._pending = self._pending, []
         return events
 
+    def stake(self, jobId, amount):
+        self.stakes.append((jobId, amount))
+
     def commit(self, jobId, result_hash): 
         self.committed.set()
         self.commits.append((jobId, result_hash))
@@ -32,12 +37,13 @@ class FakeRunner:
     def __init__(self):
         self.started = threading.Event()
         self.release = threading.Event()
-        self.currentJobId = None
-        self.currentManifest = None
+        self.manifests = {}
 
     def prepareJob(self, manifest, jobId):
-        self.currentJobId = jobId
-        self.currentManifest= manifest
+        self.manifests[jobId] = manifest
+
+    def forgetJob(self, jobId):
+        self.manifests.pop(jobId, None)
 
     def startJob(self, jobId, deadline):
         self.started.set()
@@ -68,7 +74,7 @@ class BlockchainIntegrationTest(unittest.TestCase):
     # concurrency testing, more involved mock example
     def test_duplicate_commit_phase_does_not_restart_job(self):
         runner, bc = self.client.runner, self.client.blockchain
-        runner.currentJobId = self.jobId
+        runner.manifests[self.jobId] = self.mockManifest
         
         with patch('ProviderClient.threading.Thread', wraps=threading.Thread) as thread_cls:
             self.client.handleCommitPhaseStart(self.jobId, self.deadline)
@@ -86,7 +92,9 @@ class BlockchainIntegrationTest(unittest.TestCase):
 
     def test_handleAssignment_assigns_jobId_and_manifest(self):
             self.client.runner = Mock()
-            event = ProviderSelectedEvent(self.block, BlockchainEvent.PROVIDER_SELECTED, self.jobId, self.addr)
+            event = ProviderSelectedEvent(self.block, BlockchainEvent.PROVIDER_SELECTED, self.jobId, self.addr, 123)
             self.client._handle_event(event)
-    
+
+            # stakes the amount fixed at assignment before preparing the job
+            self.assertEqual(self.client.blockchain.stakes, [(self.jobId, 123)])
             self.client.runner.prepareJob.assert_called_once_with(self.mockManifest, self.jobId)

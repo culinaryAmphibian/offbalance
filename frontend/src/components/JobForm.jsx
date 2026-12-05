@@ -2,6 +2,21 @@ import { useEffect, useRef, useState } from 'react';
 import { GPU_OPTIONS, jobPayload, validateJob } from '../jobs';
 import { convertBudget } from '../budget';
 import { fetchEthUsdQuote, QUOTE_MAX_AGE_MS } from '../rates';
+import { readWalletFunds } from '../chain';
+import { formatEthDown, formEscrow, fundsError, maxAffordableCapWei } from '../escrow';
+
+// The signed-in wallet's balance on the server's chain. 'off' when the server runs without a
+// contract (demo or database-only mode): nothing is escrowed there, so there is nothing to check.
+async function loadFunds(api) {
+  try {
+    if (typeof api.getConfig !== 'function') return { status: 'off' };
+    const config = await api.getConfig();
+    if (config?.executionMode !== 'chain') return { status: 'off' };
+    return { status: 'ready', ...await readWalletFunds(config, globalThis.window?.ethereum) };
+  } catch (problem) {
+    return { status: 'error', message: problem?.message || 'Could not read your wallet balance.' };
+  }
+}
 
 const initial = { name: '', dockerImage: '', maxPrice: '', budgetCurrency: 'ETH', k: '3', quorum: '2', window: '60', vcpus: '1', memoryGb: '1', gpu: 'none', gpuVram: '0' };
 
@@ -24,6 +39,15 @@ export default function JobForm({ api, onCreated }) {
   const quoteFresh = quote && Date.now() >= quote.fetchedAt && Date.now() - quote.fetchedAt < QUOTE_MAX_AGE_MS;
   let converted = null;
   if (usd && quote) { try { converted = convertBudget(values.maxPrice, 'USD', quote.usdPerEth); } catch {} }
+  const [funds, setFunds] = useState({ status: 'loading' });
+  const escrow = formEscrow(values, quote?.usdPerEth);
+  const overBudget = funds.status === 'ready' ? fundsError(escrow, funds) : '';
+
+  useEffect(() => {
+    let live = true;
+    loadFunds(api).then(result => { if (live) setFunds(result); });
+    return () => { live = false; };
+  }, [api]);
 
   useEffect(() => {
     if (!usd) return;
@@ -49,8 +73,26 @@ export default function JobForm({ api, onCreated }) {
     const nextErrors = validateJob(values, quote?.usdPerEth);
     const freshAtSubmission = quote && Date.now() >= quote.fetchedAt && Date.now() - quote.fetchedAt < QUOTE_MAX_AGE_MS;
     if (usd && !retry && !freshAtSubmission) nextErrors.maxPrice = rate.loading ? 'Loading the ETH/USD rate…' : 'Refresh the ETH/USD rate to continue.';
-    setErrors(nextErrors);
     setError('');
+    const form = formRef.current;
+    if (!Object.keys(nextErrors).length && funds.status !== 'off') {
+      // The most the job can cost is escrowed when it's submitted, so the wallet must hold it now.
+      submitting.current = true;
+      setPending(true);
+      const current = await loadFunds(api);
+      submitting.current = false;
+      if (!form.isConnected) return;
+      setPending(false);
+      setFunds(current);
+      if (current.status === 'error') {
+        setErrors(nextErrors);
+        setError(`Can't check that your wallet can pay for this job: ${current.message}`);
+        return;
+      }
+      const shortfall = current.status === 'ready' ? fundsError(formEscrow(values, quote?.usdPerEth), current) : '';
+      if (shortfall) nextErrors.maxPrice = shortfall;
+    }
+    setErrors(nextErrors);
     if (Object.keys(nextErrors).length) {
       const control = formRef.current.elements.namedItem(Object.keys(nextErrors)[0]);
       const disclosure = control.closest('details');
@@ -62,7 +104,6 @@ export default function JobForm({ api, onCreated }) {
     if (!retry) request.current = { input, payload: jobPayload(values, quote?.usdPerEth), quote: usd ? quote : null, key: crypto.randomUUID() };
     submitting.current = true;
     setPending(true);
-    const form = formRef.current;
     try {
       const { job } = await api.createJob(request.current.payload, request.current.key);
       if (job?.id == null) throw new Error('The server did not return a job ID.');
@@ -118,6 +159,7 @@ export default function JobForm({ api, onCreated }) {
           {field('k', 'Provider count', { inputMode: 'numeric' })}
           {field('quorum', 'Required matching results', { inputMode: 'numeric' })}
         </div>
+        <EscrowSummary escrow={escrow} funds={funds} overBudget={overBudget} />
         <fieldset className="hardware-fields">
           <legend>Resources per provider</legend>
           <p className="muted">Each provider's container gets exactly this much, and only machines that have it are matched.</p>
@@ -136,8 +178,27 @@ export default function JobForm({ api, onCreated }) {
           <p className="muted">Machines report the memory the OS can use, a little under what's installed: a 16 GB machine shows about 15.5 GB, so ask for 15 to include it.</p>
         </fieldset>
         <div className="form-actions"><button className="button primary" type="submit">{pending ? 'Saving…' : 'Save job'}</button><a className="text-link" href="#/">Cancel</a></div>
-        <p className="muted form-note">The cap limits each provider’s hourly rate{usd ? ', converted to ETH at the quoted rate' : ''}. Total cost also depends on provider count and runtime. Saving does not transfer funds.</p>
+        <p className="muted form-note">The cap limits each provider’s hourly rate{usd ? ', converted to ETH at the quoted rate' : ''}. Submitting escrows the maximum above from your wallet; whatever the job doesn’t use is refunded. Saving does not transfer funds.</p>
       </fieldset>
     </form>
   </>;
+}
+
+// The job's maximum cost, which is what submitting it escrows, next to what the wallet can pay.
+function EscrowSummary({ escrow, funds, overBudget }) {
+  if (!escrow) return <p className="muted escrow-summary">Enter an hourly cap, window and provider count to see the escrow.</p>;
+  const minutes = escrow.windowSeconds / 60n;
+  const providers = `${escrow.providers} provider${escrow.providers === 1n ? '' : 's'}`;
+  const available = funds.status === 'ready' ? funds.balanceWei - funds.reserveWei : null;
+  return <div className="escrow-summary" aria-live="polite">
+    <p>Maximum escrow: <strong>{formatEthDown(escrow.escrowWei)} ETH</strong> <span className="muted">({providers} × {String(minutes)} min at {formatEthDown(escrow.capWei)} ETH/hour each)</span></p>
+    {funds.status === 'loading' && <p className="muted">Checking your wallet balance…</p>}
+    {funds.status === 'error' && <p className="field-error">Can't check your wallet balance: {funds.message}</p>}
+    {funds.status === 'ready' && <p className={overBudget ? 'field-error' : 'muted'}>
+      Wallet: {formatEthDown(funds.balanceWei)} ETH, keeping about {formatEthDown(funds.reserveWei)} ETH for gas.
+      {' '}{available > 0n
+        ? `Highest cap for ${providers} × ${String(minutes)} min: ${formatEthDown(maxAffordableCapWei(available, escrow.windowSeconds, escrow.providers))} ETH/hour.`
+        : 'Add funds to submit a job.'}
+    </p>}
+  </div>;
 }

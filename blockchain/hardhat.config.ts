@@ -7,6 +7,14 @@ export default defineConfig({
     profiles: {
       default: {
         version: "0.8.34",
+        // OffBalance exceeds the 24 KB code-size limit without the optimizer,
+        // and the local node enforces that limit on deploy.
+        settings: {
+          optimizer: {
+            enabled: true,
+            runs: 200,
+          },
+        },
       },
       production: {
         version: "0.8.34",
@@ -57,6 +65,13 @@ export default defineConfig({
       chainType: "l1",
       url: configVariable("SEPOLIA_RPC_URL"),
       accounts: [configVariable("SEPOLIA_PRIVATE_KEY")],
+    },
+  },
+  // `npx hardhat verify --network sepolia <address>` publishes the source on Etherscan.
+  // Wallet security scanners treat unverified contracts that move ETH as suspicious.
+  verify: {
+    etherscan: {
+      apiKey: configVariable("ETHERSCAN_API_KEY"),
     },
   },
 });

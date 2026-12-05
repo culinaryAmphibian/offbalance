@@ -16,6 +16,45 @@ Has the following responsibilities:
 
 ---
 
+## Joining the deployed demo (Sepolia)
+
+The demo runs at **https://offbalance-iota.vercel.app**, backed by the EC2 server and the
+Sepolia testnet. Docker and Python 3 are required.
+
+1. In MetaMask, switch to **Sepolia** (turn on "Show test networks") and get some Sepolia ETH.
+2. Open the site and sign in. In **Provider setup**:
+   - copy the **API key**;
+   - click **Authorize provider client** and copy the **session key**;
+   - set an hourly price.
+3. Send about **0.015 Sepolia ETH to the session key's address**. The client signs stakes,
+   commits and reveals with it, so it pays the stake and the gas.
+4. From `client/`, run the client (set up the venv first if needed):
+
+   ```bash
+   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+   .venv/bin/python main.py --sepolia
+   ```
+
+   Paste the two keys when asked. `--sepolia` points the client at
+   `https://18-118-215-67.sslip.io:5000` and a public Sepolia RPC, and keeps its state in
+   `~/.offbalance/sepolia-providers`. `OFFBALANCE_SERVER_URL`, `RPC_URL` and
+   `OFFBALANCE_STATE_DIR` override these, for example to use your own Alchemy or Infura RPC.
+   To run two providers on one machine, give each its own `OFFBALANCE_STATE_DIR`.
+
+---
+
+## Running the client in the VM
+on debian systems, assuming pwd is client:
+```bash
+sudo apt-get install qemu-system-x86 qemu-utils cloud-image-utils
+sudo ./build-vm.sh
+sudo -s
+ssh -p 2222 ubuntu@localhost -i ~/.ssh/id_ed25519
+cd /app/client
+./venv/bin/python3 main.py --sepolia
+```
+copy credentials from the provider tab on the website (https://offbalance-iota.vercel.app/)
+
 ## Hardware profile
 
 On startup `BenchmarkManager` (in [`benchmark/`](benchmark/)) reports the machine to `POST /scores` as specs plus benchmarks in real units. It takes about 6 seconds, plus the GPU benchmark if there is a GPU. It measures what this process can use, so inside a VM or a CPU-pinned container it reports that allocation, not the host's.
@@ -58,7 +97,8 @@ python3 main.py --dev --provider 1
 The local launcher sets the URL and certificate trust automatically. `--dev`
 uses the seeded token `dev` for provider 1, and `dev2`–`dev4` for providers 2–4;
 `OFFBALANCE_API_KEY` overrides it. For ordinary sign-in, use the API key shown
-in the frontend's provider setup and its corresponding wallet private key.
+in the frontend's provider setup and a session key authorized for the same wallet
+(see [Credentials](../README.md#credentials)).
 Set a positive hourly price in the frontend after the machine's benchmark appears.
 Benchmarks and pricing alone do not establish availability; matching also requires
 a live heartbeat and hardware that meets the job's requirements.
@@ -66,6 +106,15 @@ a live heartbeat and hardware that meets the job's requirements.
 Temporary network/server errors retry at the next heartbeat. Invalid/revoked
 credentials (401/403) and TLS trust failures stop the client. When the client
 stops or loses connectivity, availability expires automatically.
+
+After a restart, the client checks its saved assignments and their current
+contract phases. It reconnects to its existing job container when possible and
+uses the saved result to reveal a commitment. Keep the same session key, Docker
+daemon, and `~/.offbalance` data directory until the job settles. If you set
+`OFFBALANCE_STATE_DIR`, preserve that directory as well. The original on-chain
+deadlines still apply. Previously registered clients recover active work before
+running a new benchmark. If a chain reorganization removes the recorded
+assignment, the client stops recovery for operator review.
 
 Test availability and execution handling without a running Docker daemon or blockchain node:
 

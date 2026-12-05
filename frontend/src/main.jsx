@@ -9,7 +9,7 @@ import JobForm from "./components/JobForm";
 import JobDetail, { ResourceError, Status } from "./components/JobDetail";
 import ProviderSetup from "./components/ProviderSetup";
 import CollectFunds from "./components/CollectFunds";
-import { describeReputation, formatEth } from "./eth";
+import { ethParts } from "./eth";
 import { useProviderBalances } from "./useProviderBalances";
 import "./stylesheets/app.css";
 
@@ -59,7 +59,7 @@ function App() {
 			</header>
 			<main>
 				{auth.session ? (
-					<Workspace key={auth.session.account.wallet} clientKey={demo ? null : auth.session.token} />
+					<Workspace key={auth.session.account.wallet} clientKey={demo ? null : auth.session.token} wallet={auth.session.account.wallet} />
 				) : (
 					<section
 						className="sign-in"
@@ -96,7 +96,7 @@ function App() {
 	);
 }
 
-function Workspace({ clientKey }) {
+function Workspace({ clientKey, wallet }) {
 	const [hash, setHash] = useState(window.location.hash || "#/");
 	const [view, setView] = useState("buyer");
 	const [createdId, setCreatedId] = useState(null);
@@ -118,7 +118,7 @@ function Workspace({ clientKey }) {
 				}}
 			/>
 		);
-	if (hash === "#/provider") return <ProviderSetup api={api} clientKey={clientKey} />;
+	if (hash === "#/provider") return <ProviderSetup api={api} clientKey={clientKey} wallet={wallet} />;
 	const match = hash.match(/^#\/jobs\/([^/]+)$/);
 	if (match) {
 		let id;
@@ -152,20 +152,16 @@ function Overview({ view, setView }) {
 		["Completed jobs", summary?.completedJobs],
 		[
 			isBuyer ? "Total spent" : "Total earned",
-			formatEth(isBuyer ? summary?.totalSpent : summary?.totalEarned),
-			"ETH",
+			...ethParts(isBuyer ? summary?.totalSpent : summary?.totalEarned),
 		],
 	];
-		// read from the contract: stake locked in this provider's unsettled jobs
-	if (!isBuyer) stats.push([
+	if (isBuyer) stats.push(["Currently escrowed", ...ethParts(summary?.currentEscrowed)]);
+	else stats.push([
 		"Current stake",
-		chain.available
-			? formatEth(chain.balances?.stake, 3, { wei: true })
-			: formatEth(summary?.currentStake),
-		"ETH",
+		...(chain.available
+			? ethParts(chain.balances?.stake, 3, { wei: true })
+			: ethParts(summary?.currentStake)),
 	]);
-	// the contract's trust score, which scales this provider's stakes (see Provider setup)
-	if (!isBuyer && chain.available) stats.push(["Reputation", describeReputation(chain.balances?.reputation)?.trust]);
 	return (
 		<>
 			<div className="page-heading">
@@ -185,7 +181,7 @@ function Overview({ view, setView }) {
 				</div>
 			</div>
 			<section
-				className={`stats${isBuyer ? "" : " stats-provider"}`}
+				className="stats"
 				aria-label={`${view} summary`}>
 				{stats.map(([label, value, unit]) => (
 					<div className="stat" key={label}>
@@ -272,10 +268,10 @@ function Overview({ view, setView }) {
 											<td className="numeric mono">
 												{isBuyer
 													? (job.maxPrice ?? "—")
-													: formatEth(job.earnings)}
+													: ethParts(job.earnings)[0]}
 												<span className="currency">
 													{" "}
-													{isBuyer ? "ETH / h" : "ETH"}
+													{isBuyer ? "ETH / h" : ethParts(job.earnings)[1]}
 												</span>
 											</td>
 										</tr>

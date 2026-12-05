@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { dateLabel, jobPhase, resourceSummary, statusLabel, timeLabel, windowMinutes } from '../jobs';
-import { formatEth } from '../eth';
+import { formatEthWithUnit } from '../eth';
 import { useResource } from '../useResource';
 import { cancelStoredJob, collectFunds, submitStoredJob } from '../chain';
+import { useProviderBalances } from '../useProviderBalances';
 import { walletError } from '../wallet';
 
 export function Status({ value }) {
@@ -33,10 +34,22 @@ export default function JobDetail({ api, id, notice }) {
   const [refundPending, setRefundPending] = useState(false);
   const [refundNotice, setRefundNotice] = useState('');
   const onChain = job?.executionMode === 'chain' && !!job.submittedAt;
-  // hidden while this page's own submitJob is in flight: the server hasn't seen the escrow yet
-  const showCancel = !!job?.canCancel && !transaction && !chainPending;
-  // a canceled or unmatched on-chain job: the contract credited the escrow back to the buyer
-  const showRefund = onChain && !job.canCancel && job.canViewResults !== false && ['CANCELED', 'NO_QUORUM'].includes(job.status);
+  // Use on-chain cancellation once the coordinator records the submission.
+  const showCancel = !!job?.canCancel && !chainPending && (onChain || !transaction);
+  const partialRefund = job?.payment?.buyerRefund && job.payment.buyerRefund !== '0';
+  const showRefund = onChain && !job.canCancel && job.canViewResults !== false &&
+    (partialRefund || ['CANCELED', 'NO_QUORUM'].includes(job.status));
+  // The contract credits refunds to the submitting wallet's balance, and withdraw() empties that
+  // balance; it keeps no per-job record. So the refund has been collected once the balance is 0
+  // (or after a collect on this page), and only the submitting wallet can collect it.
+  const [refundCollected, setRefundCollected] = useState(false);
+  const refundBalance = useProviderBalances(api, job?.submitWallet, { enabled: !!showRefund });
+  const refundBalances = refundBalance.balances;
+  const refundWrongWallet = !!refundBalances && refundBalances.wallet.toLowerCase() !== refundBalances.account.toLowerCase();
+  const refundEmpty = refundCollected || refundBalances?.credits === 0n;
+  // until the balance is known; if it can't be read (no wallet, wrong chain, no contract), a click explains why
+  const refundUnreadable = !!refundBalance.error || (!!refundBalance.config && !refundBalance.available);
+  const refundChecking = !refundBalances && !refundUnreadable && !refundCollected;
 
   async function cancel() {
     if (cancelPending || !window.confirm(onChain
@@ -62,7 +75,10 @@ export default function JobDetail({ api, id, notice }) {
     setRefundNotice('');
     try {
       const { wei } = await collectFunds(await api.getConfig(), window.ethereum);
-      if (active.current) setRefundNotice(`Collected ${formatEth(wei, 3, { wei: true })} ETH to your wallet.`);
+      if (!active.current) return;
+      setRefundCollected(true);
+      setRefundNotice(`Collected ${formatEthWithUnit(wei, 3, { wei: true })} to your wallet.`);
+      refundBalance.refresh();
     } catch (problem) {
       if (active.current) setCancelError(walletError(problem));
     } finally {
@@ -123,6 +139,9 @@ export default function JobDetail({ api, id, notice }) {
     {job?.executionMode === 'local' && <p className="notice">Database-backed coordinator mode. Blockchain submission, escrow, and settlement are disabled.</p>}
     {needsChain && <section className="panel" aria-label="Blockchain submission">
       <p>This job is saved in the database. It needs a blockchain submission before providers can be assigned.</p>
+      {job.totalEscrow != null && <p>Your wallet will escrow <strong>{job.totalEscrow} ETH</strong> for the booked window. Any unused escrow is refundable.</p>}
+      {job.canSubmit === false && job.canViewResults && job.quoteId && <p>The coordinator must deploy the current contract before you can submit.</p>}
+      {job.canSubmit === false && job.canViewResults && !job.quoteId && <p>This draft predates escrow quotes. Cancel it and save a new job before submitting.</p>}
       {job.canSubmit !== false && <button className="button primary" onClick={submitChain} disabled={chainPending || !!transaction}>{chainPending ? 'Check your wallet…' : transaction ? 'Transaction sent' : 'Submit to blockchain'}</button>}
       {transaction && <p className="notice" role="status">Transaction sent: <span className="mono">{transaction}</span>. Waiting for the coordinator to observe the submission. Keep this page open while it is pending.</p>}
       {chainError && <p className="notice error" role="alert">{chainError}</p>}
@@ -135,8 +154,13 @@ export default function JobDetail({ api, id, notice }) {
         <button className="button" onClick={cancel} disabled={cancelPending}>{cancelPending ? (onChain ? 'Check your wallet…' : 'Canceling…') : onChain ? 'Cancel job and refund escrow' : 'Cancel job'}</button>
       </>}
       {showRefund && <>
-        <p>The escrowed price was returned to your OffBalance balance. Collect it to your wallet.</p>
-        <button className="button" onClick={collectRefund} disabled={refundPending}>{refundPending ? 'Check your wallet…' : 'Collect refund'}</button>
+        <p>{partialRefund ? `${job.payment.buyerRefund} ETH of unused escrow was returned to your OffBalance balance.` : 'The escrowed price was returned to your OffBalance balance.'}{' '}
+          {refundEmpty ? 'It has been collected to your wallet.'
+            : refundWrongWallet ? `Switch your wallet to ${refundBalances.account}, the wallet that submitted this job, to collect it.`
+            : 'Collect it to your wallet.'}</p>
+        <button className="button" onClick={collectRefund} disabled={refundPending || refundChecking || refundEmpty || refundWrongWallet}>
+          {refundPending ? 'Check your wallet…' : refundEmpty ? 'Refund collected' : 'Collect refund'}
+        </button>
       </>}
       {refundNotice && <p className="notice" role="status">{refundNotice}</p>}
       {cancelError && <p className="notice error" role="alert">{cancelError}</p>}
@@ -154,10 +178,10 @@ export default function JobDetail({ api, id, notice }) {
           <Item label="Providers assigned">{job.providerCount ?? '—'} / {job.k ?? '—'}</Item><Item label="Matching results">{job.consensus?.agreeing ?? '—'} / {job.consensus?.required ?? job.quorum ?? '—'}</Item>
           <Item label="Runtime">{job.runtimeSeconds == null ? '—' : `${job.runtimeSeconds} seconds`}</Item><Item label="Execution window">{job.window == null ? '—' : `${windowMinutes(job.window)} ${job.window === 60 ? 'minute' : 'minutes'}`}</Item>
           <Item label="Resources per provider">{resourceSummary(job.requirements)}</Item>
-          <Item label="Amount spent">{job.spent == null ? '—' : `${formatEth(job.spent)} ETH`}</Item>
+          <Item label="Amount spent">{job.spent == null ? '—' : formatEthWithUnit(job.spent)}</Item>
           {job.onChainJobId != null && <Item label="On-chain job ID" mono>{job.onChainJobId}</Item>}
         </dl>
-        {job.error && <p className="notice error" role="alert">{job.error}</p>}
+        {(job.fundingError || job.error) && <p className="notice error" role="alert">{job.fundingError || job.error}</p>}
       </section>
       <section className="panel" aria-labelledby="result-heading">
         <div className="section-heading"><h2 id="result-heading">Result</h2></div>
@@ -167,7 +191,7 @@ export default function JobDetail({ api, id, notice }) {
           {job.delivery?.receivedAt && <Item label="Output received">{timeLabel(job.delivery.receivedAt)}</Item>}
           {job.delivery?.verifiedAt && <Item label="Receipt verified">{timeLabel(job.delivery.verifiedAt)}</Item>}
           {job.payment?.settledAt && <Item label={job.payment.status === 'REFUNDED' ? 'Refunded' : 'Payment settled'}>{timeLabel(job.payment.settledAt)}</Item>}
-          {job.payment?.paidToProviders != null && <Item label="Paid to providers">{formatEth(job.payment.paidToProviders)} ETH</Item>}
+          {job.payment?.paidToProviders != null && <Item label="Paid to providers">{formatEthWithUnit(job.payment.paidToProviders)}</Item>}
           {job.result?.retainedUntil && <Item label="Available until">{timeLabel(job.result.retainedUntil)}</Item>}
         </dl>
         {job.delivery?.error && <p className="notice error" role="alert">{job.delivery.error}</p>}

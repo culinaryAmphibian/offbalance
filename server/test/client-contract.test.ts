@@ -101,11 +101,13 @@ describe("GET /contract_address", () => {
 		assert.equal(res.status, 401);
 	});
 
-	test("returns the contract address as { address }", async () => {
+	test("returns the contract as { address, abi, chainId }", async () => {
 		const res = await fetch(`${baseUrl}/contract_address`, { headers: auth });
 		assert.equal(res.status, 200);
 		const body = await res.json();
 		assert.match(body.address, ADDRESS_RE);
+		assert.ok(Array.isArray(body.abi));
+		assert.equal(body.chainId, 31337);
 	});
 });
 

@@ -1,12 +1,12 @@
-# OffBalance provider client.
+# OffBalance provider client. It asks for your API key and session key (both from the UI's
+# Provider Setup page), so run it interactively:
 #   docker build -t offbalance-client client
 #   docker run --rm -it \
 #     -v /var/run/docker.sock:/var/run/docker.sock \
 #     -v "$HOME/.offbalance:$HOME/.offbalance" -e HOME="$HOME" \
-#     -v "$PWD/dev.env:/app/dev.env:ro" \
-#     -v offbalance-deployments:/app/blockchain/deployments:ro \
 #     -v offbalance-tls:/certs:ro \
-#     offbalance-client --dev
+#     offbalance-client
+# (docker compose does all of this: see HOW_TO_RUN_WITH_DOCKER.md)
 #
 # Jobs run as sibling containers on the host's Docker daemon (via the socket).
 # The daemon resolves bind mounts on the host, so the job output dir
@@ -29,4 +29,3 @@ ENV OFFBALANCE_SERVER_URL=https://server:5000 \
     REQUESTS_CA_BUNDLE=/certs/cert.pem
 
 ENTRYPOINT ["python", "-u", "main.py"]
-CMD ["--dev"]

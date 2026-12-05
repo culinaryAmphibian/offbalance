@@ -1,4 +1,6 @@
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+// BROWSER=firefox|webkit runs the same checks in another engine (default chromium)
+const engine = require(process.env.PLAYWRIGHT_MODULE || 'playwright')[process.env.BROWSER || 'chromium'];
+const sandboxArgs = (process.env.BROWSER || 'chromium') === 'chromium' ? ['--no-sandbox'] : [];
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const root = process.env.BROWSER_ARTIFACTS || require('node:path').join(require('node:os').tmpdir(), 'offbalance-browser');
@@ -7,7 +9,7 @@ const errors = [];
 async function check(name, fn) { await fn(); done.push(name); console.log('PASS', name); }
 (async () => {
   await fs.mkdir(root, {recursive:true});
-  const browser = await chromium.launch({ ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}), headless:true, args:['--no-sandbox'] });
+  const browser = await engine.launch({ ...(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {}), headless:true, args:sandboxArgs });
   try {
     const context = await browser.newContext({ viewport:{width:1280,height:960}, acceptDownloads:true });
     const page = await context.newPage();
@@ -18,9 +20,12 @@ async function check(name, fn) { await fn(); done.push(name); console.log('PASS'
       await page.getByRole('button',{name:'Enter demo'}).click();
       await page.getByRole('heading',{name:'Overview',exact:true}).waitFor();
       await page.getByRole('link',{name:'Matrix computation'}).waitFor();
+      await page.getByRole('region',{name:'buyer summary'}).getByText('0.048').waitFor();
+      await page.getByRole('heading',{name:'Currently escrowed'}).waitFor();
       await page.screenshot({path:`${root}/overview.png`,fullPage:true});
       await page.getByRole('button',{name:'Provider',exact:true}).click();
       await page.getByRole('heading',{name:'Assigned jobs'}).waitFor();
+      assert.equal(await page.getByRole('heading',{name:'Currently escrowed'}).count(),0);
       assert.equal(await page.getByRole('link',{name:'Submit job',exact:true}).count(),0);
       await page.getByRole('button',{name:'Buyer',exact:true}).click();
     });
@@ -51,6 +56,7 @@ async function check(name, fn) { await fn(); done.push(name); console.log('PASS'
       assert.equal(await page.getByRole('button',{name:'Download result'}).count(),0);
       await page.getByRole('link',{name:'← Overview',exact:true}).click();
       await page.getByRole('link',{name:'Browser workload',exact:true}).waitFor();
+      await page.getByRole('region',{name:'buyer summary'}).getByText('0.048').waitFor();
     });
     await check('demo result download and browser history', async () => {
       await page.getByRole('link',{name:'Matrix computation',exact:true}).click();

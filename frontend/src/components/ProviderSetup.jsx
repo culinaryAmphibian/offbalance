@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { timeLabel } from '../jobs';
-import { describeReputation, formatEth } from '../eth';
+import { formatEthWithUnit } from '../eth';
 import { useProviderBalances } from '../useProviderBalances';
 import { useResource } from '../useResource';
 import { ResourceError } from './JobDetail';
+import SessionKeyPanel from './SessionKeyPanel';
 
 const publicUrl = value => {
   try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) ? url.href : null; } catch { return null; }
@@ -17,20 +18,7 @@ function Relative({ value }) {
   return Number.isFinite(value) ? <span className="relative">({amount(value, 2)}× reference)</span> : null;
 }
 
-// From the contract: agreeing with the consensus earns trust, failures cost it, and trust sets the
-// stake the provider posts with each commitment. The full discount only applies to jobs priced at
-// or below the value the provider has already delivered.
-function Reputation({ value }) {
-  const described = describeReputation(value);
-  if (!described) return '—';
-  return <>
-    {described.trust} trust<br />
-    Stakes {described.multiplier} the base stake
-    {value.multiplierBps < 10_000n && value.earned > 0n && <><br /><span className="muted">on jobs up to {formatEth(value.earned, 3, { wei: true })} ETH; less discount above that</span></>}
-  </>;
-}
-
-export default function ProviderSetup({ api, clientKey }) {
+export default function ProviderSetup({ api, clientKey, wallet }) {
   const loadProvider = useCallback(signal => api.getProvider(signal), [api]);
   const loadTutorial = useCallback(signal => api.getProviderTutorial(signal), [api]);
   const providerResource = useResource(loadProvider);
@@ -104,9 +92,8 @@ export default function ProviderSetup({ api, clientKey }) {
       <dl className="detail-grid">
         <div><dt>Last seen</dt><dd>{timeLabel(provider.lastSeen)}</dd></div>
         <div><dt>Current stake</dt><dd>{chain.available
-          ? (chain.balances?.stake != null ? `${formatEth(chain.balances.stake, 3, { wei: true })} ETH` : '—')
-          : provider.currentStake == null ? '—' : `${formatEth(provider.currentStake)} ETH`}</dd></div>
-        {chain.available && <div><dt>Reputation</dt><dd><Reputation value={chain.balances?.reputation} /></dd></div>}
+          ? (chain.balances?.stake != null ? formatEthWithUnit(chain.balances.stake, 3, { wei: true }) : '—')
+          : provider.currentStake == null ? '—' : formatEthWithUnit(provider.currentStake)}</dd></div>
         {machine?.cpu && <>
           <div><dt>CPU</dt><dd>
             {machine.cpu.model}<br />
@@ -180,5 +167,6 @@ export default function ProviderSetup({ api, clientKey }) {
         <div className="form-actions"><button className="button primary" type="submit" disabled={pending || !machine || !provider?.registered}>{pending ? 'Saving…' : 'Save price'}</button></div>
       </form>
     </div>
+    {clientKey && wallet && <SessionKeyPanel api={api} wallet={wallet} />}
   </>;
 }

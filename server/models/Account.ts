@@ -7,10 +7,11 @@ const accountSchema = new Schema(
 	{
 		walletIds: {
 			type: [{ type: String, lowercase: true, match: /^0x[0-9a-f]{40}$/ }],
-			validate: {
-				validator: (v: string[]) => v.length > 0,
-				message: "an account needs at least one wallet",
-			},
+			validate: [
+				{ validator: (v: string[]) => v.length > 0, message: "an account needs at least one wallet" },
+				// the routes check before adding a wallet; this keeps direct writes honest too
+				{ validator: (v: string[]) => new Set(v).size === v.length, message: "an account can't list the same wallet twice" },
+			],
 		},
 
 		processedChainEvents: { type: [String], default: [] },
@@ -24,9 +25,7 @@ const accountSchema = new Schema(
 		takenJobs: { type: [{ type: Schema.Types.ObjectId, ref: "Job" }], default: [] },
 		totalEarned: money({ default: 0 }),
 		currentStake: money({ default: 0 }),
-		// trust score from the contract (OffBalance.trustBps / 10000), 0 to 1; a new provider is at 0.5.
-		// Older databases may still hold the previous +1/-1 counter until the next REPUTATION_UPDATED.
-		reputation: { type: Number, default: 0.5 },
+		reputation: { type: Number, default: 0 },
 		hardware: { type: Schema.Types.ObjectId, ref: "Hardware", default: null },
 	},
 	{ timestamps: true },

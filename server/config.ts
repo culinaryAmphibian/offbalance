@@ -15,6 +15,9 @@ export const config = {
 	// CHAIN=off runs without a node: jobs count as submitted as soon as they're
 	// created, and matching only updates the database
 	chainEnabled: process.env.CHAIN !== "off",
+	// CHAIN=on (deployments) refuses to start without the chain instead of falling back to
+	// database-only, where jobs would count as submitted with no escrow. Unset keeps the fallback.
+	chainRequired: process.env.CHAIN === "on",
 	chainPollMs: Number(process.env.CHAIN_POLL_MS ?? 1000),
 	chainConfirmations: process.env.CHAIN_CONFIRMATIONS === undefined ? undefined : Number(process.env.CHAIN_CONFIRMATIONS),
 	chainStartBlock: Number(process.env.CHAIN_START_BLOCK ?? 0),
