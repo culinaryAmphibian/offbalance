@@ -155,8 +155,8 @@ Tests: `client/test/` (run from `client/` with `.venv/bin/python -m unittest dis
 ## 8. Testing and workflow
 
 - `./test-all.sh` runs contract, client, frontend and server suites, starting a throwaway MongoDB container if none is available. Add `--system` for the full-stack test (about 11 minutes, needs Docker), `--browser` for Playwright tests, `--only` to pick suites.
-- Server e2e tests (`npm run test:e2e`) start a real Hardhat node and exercise the orchestrator. Run them after any contract or event change.
-- CI (`.github/workflows/node.js.yml`) runs on pushes and PRs to main with a MongoDB service.
+- Server e2e tests (`npm run test:e2e`) start a real Hardhat node and exercise the orchestrator. Run them after any contract or event change; CI only runs them in the manual full-stack workflow.
+- CI has two workflows. `.github/workflows/node.js.yml` runs the fast suites (contract, client unit, server `test:ci`, frontend, Slither) on every push and PR to main. `.github/workflows/full-stack.yml` runs the slow ones (real chain, real provider clients, Docker jobs, browsers, the system and compose tests) only when started by hand: `gh workflow run full-stack.yml --ref <branch>`. Run it before merging anything that touches the contract, events, orchestration or the client's job flow.
 - [TESTING_PLAN.md](TESTING_PLAN.md) describes what each suite covers. Add new tests to the matching section.
 - For manual end-to-end checks, `python3 startup.py --shell` brings up the chain, server, frontend and a client. Use the contract controller with `advance SECONDS` to skip deadlines.
 

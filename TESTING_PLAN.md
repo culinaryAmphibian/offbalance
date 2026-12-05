@@ -42,7 +42,7 @@ Status as of 2026-11-17, on the `test-coverage` branch (from `milestone4` `1b402
 | System                  | Soak: continuous jobs for an hour                                      | `server/test/system/soak.ts`             | `SOAK_MINUTES=60 npm run test:soak`                                                                     | same as `test:system`                                         |
 | System                  | Everything, several machines                                           | —                                        | Manual checklist (Section 8)                                                                            | Docker, a LAN, MetaMask                                       |
 
-**CI** (`.github/workflows/node.js.yml`) runs all of the automated rows above on every push and PR to `main` and `milestone4`, except the real-GPU benchmark test and the hour-long soak. The browser tests run in Chromium, Firefox and WebKit there (`BROWSER=firefox|webkit`).
+**CI** is split in two. `.github/workflows/node.js.yml` runs the fast suites on every push and PR to `main` and `milestone4`, in a few minutes: contract tests, client unit tests, the server's `npm run test:ci` (typecheck, managers, unit, storage, mock and database tests), the frontend's unit and component tests and build, and Slither. `.github/workflows/full-stack.yml` runs everything that needs a real chain, real provider clients, Docker jobs or a browser (client Docker and chain integration, `test:https`, `test:e2e`, the browser tests in Chromium, Firefox and WebKit, the full-stack system test and the compose smoke test). It takes 15+ minutes, so it only runs when started by hand: Actions → Full-stack tests → Run workflow, or `gh workflow run full-stack.yml --ref <branch>`. Neither runs the real-GPU benchmark test or the hour-long soak.
 
 **WebKit locally** needs system libraries that only `sudo` can install, once: `cd frontend && sudo npx playwright install-deps webkit`. Chromium and Firefox need nothing extra.
 
@@ -200,7 +200,7 @@ Priorities: **P1** = before the final demo/submission; **P2** = during the testi
 | Environment                              | Use                                     | Notes                                                                              |
 | ---------------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------- |
 | Developer machine (Linux/WSL)            | All automated suites                    | MongoDB in Docker on 27018; Hardhat dev chain with the public keys in `dev.env`    |
-| CI (GitHub Actions, Ubuntu 22.04)        | All automated suites on every push/PR   | MongoDB 8.0 service container; Playwright Chromium                                 |
+| CI (GitHub Actions, Ubuntu 22.04)        | Fast suites on every push/PR; full-stack suites on demand | MongoDB 8.0 service container; Playwright Chromium, Firefox, WebKit |
 | Docker host + client machines on one LAN | Multi-machine system tests and the demo | `HOW_TO_RUN_WITH_DOCKER.md`; check the host IP every time; phone hotspot as backup |
 | GPU machine                              | Real GPU benchmark                      | NVIDIA Container Toolkit                                                           |
 
@@ -224,7 +224,7 @@ Priorities: **P1** = before the final demo/submission; **P2** = during the testi
 
 - Every P1 test is written and passing, and every P2 test is written or explicitly deferred.
 - B1, B2, B5, B6 and B7 are fixed.
-- No test is skipped in CI except the real-GPU test.
+- No test is skipped in CI (fast or full-stack workflow) except the real-GPU test.
 - The multi-machine checklist (Section 8) passes twice in a row on the demo network.
 
 ---
